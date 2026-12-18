@@ -94,17 +94,26 @@ public static class RobloxGames
 
     private static string Dir => Path.Combine(Storage.CacheDir, "games");
 
+    private static async Task<string> SmallResponseAsync(string url, CancellationToken ct)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        using var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        response.EnsureSuccessStatusCode();
+        return await BoundedHttp.ReadTextAsync(response.Content, 256 * 1024, timeout.Token);
+    }
+
     public static async Task<long?> UniverseOfAsync(long placeId, CancellationToken ct)
     {
         var file = Path.Combine(Dir, $"place-{placeId}.txt");
-        if (File.Exists(file) && long.TryParse(await File.ReadAllTextAsync(file, ct), out var cached)) return cached;
+        try { if (File.Exists(file) && long.TryParse(AtomicFile.ReadText(file, 64), out var cached) && cached > 0) return cached; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         try
         {
-            using var doc = JsonDocument.Parse(await Http.GetStringAsync($"https://apis.roblox.com/universes/v1/places/{placeId}/universe", ct));
+            using var doc = JsonDocument.Parse(await SmallResponseAsync($"https://apis.roblox.com/universes/v1/places/{placeId}/universe", ct));
             if (doc.RootElement.TryGetProperty("universeId", out var u) && u.TryGetInt64(out var id))
             {
-                Directory.CreateDirectory(Dir);
-                await File.WriteAllTextAsync(file, id.ToString(), ct);
+                try { AtomicFile.WriteText(file, id.ToString(CultureInfo.InvariantCulture), keepBackup: false); } catch (IOException) { } catch (UnauthorizedAccessException) { }
                 return id;
             }
         }
@@ -114,26 +123,26 @@ public static class RobloxGames
 
     public static async Task<RobloxGameInfo?> GetAsync(long universeId, CancellationToken ct)
     {
-        Directory.CreateDirectory(Dir);
         var json = Path.Combine(Dir, $"{universeId}.json");
         var icon = Path.Combine(Dir, $"{universeId}.png");
 
         RobloxGameInfo? info = null;
         if (File.Exists(json))
-            try { info = JsonSerializer.Deserialize<RobloxGameInfo>(await File.ReadAllTextAsync(json, ct)); } catch { }
+            try { info = JsonSerializer.Deserialize<RobloxGameInfo>(AtomicFile.ReadText(json, 256 * 1024)); } catch { }
+        if (info is not null && (info.Name is null || info.Creator is null)) info = null;
 
         if (info is null || File.GetLastWriteTimeUtc(json) < DateTime.UtcNow.AddHours(-1))
         {
             try
             {
-                using var doc = JsonDocument.Parse(await Http.GetStringAsync($"https://games.roblox.com/v1/games?universeIds={universeId}", ct));
+                using var doc = JsonDocument.Parse(await SmallResponseAsync($"https://games.roblox.com/v1/games?universeIds={universeId}", ct));
                 var g = doc.RootElement.GetProperty("data")[0];
                 info = new RobloxGameInfo(universeId,
                     g.GetProperty("name").GetString() ?? "",
                     g.TryGetProperty("creator", out var c) && c.TryGetProperty("name", out var cn) ? cn.GetString() ?? "" : "",
                     g.TryGetProperty("playing", out var pl) && pl.TryGetInt64(out var n) ? n : 0,
                     null);
-                await File.WriteAllTextAsync(json, JsonSerializer.Serialize(info), ct);
+                AtomicFile.WriteText(json, JsonSerializer.Serialize(info), keepBackup: false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException) { /* sem rede: fica com o cache, se houver */ }
         }
@@ -143,13 +152,20 @@ public static class RobloxGames
         {
             try
             {
-                using var doc = JsonDocument.Parse(await Http.GetStringAsync(
+                using var doc = JsonDocument.Parse(await SmallResponseAsync(
                     $"https://thumbnails.roblox.com/v1/games/icons?universeIds={universeId}&size=256x256&format=Png&isCircular=false", ct));
                 var url = doc.RootElement.GetProperty("data")[0].GetProperty("imageUrl").GetString();
-                if (url is not null && Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Host.EndsWith(".rbxcdn.com", StringComparison.OrdinalIgnoreCase))
+                if (url is not null && Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttps && u.Host.EndsWith(".rbxcdn.com", StringComparison.OrdinalIgnoreCase))
                 {
-                    var bytes = await Http.GetByteArrayAsync(u, ct);
-                    await File.WriteAllBytesAsync(icon, bytes, ct);
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    timeout.CancelAfter(TimeSpan.FromSeconds(10));
+                    using var response = await Http.GetAsync(u, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+                    response.EnsureSuccessStatusCode();
+                    var bytes = await BoundedHttp.ReadBytesAsync(response.Content, 3_000_000, timeout.Token);
+                    Directory.CreateDirectory(Dir);
+                    var temp = icon + "." + Guid.NewGuid().ToString("N") + ".part";
+                    try { await File.WriteAllBytesAsync(temp, bytes, ct); File.Move(temp, icon, overwrite: true); }
+                    finally { try { File.Delete(temp); } catch { } }
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException) { }

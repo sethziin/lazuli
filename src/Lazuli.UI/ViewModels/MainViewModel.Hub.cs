@@ -161,8 +161,12 @@ public partial class MainViewModel
             {
                 var file = await ScriptBlox.GetImageFileAsync(it.Script.ImageUrl, ct);
                 if (file is null || ct.IsCancellationRequested) return;
-                var bmp = await Task.Run(() => { using var fs = File.OpenRead(file); return Bitmap.DecodeToWidth(fs, 360); }, ct);
-                Avalonia.Threading.Dispatcher.UIThread.Post(() => it.Image = bmp);
+                var bmp = await Task.Run(() => { using var fs = File.OpenRead(file); return ImageLoader.Decode(fs, 360); }, ct);
+                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                {
+                    if (ct.IsCancellationRequested) { bmp.Dispose(); return; }
+                    var previous = it.Image; it.Image = bmp; previous?.Dispose();
+                });
             }
             catch { /* sem miniatura: o cartão mostra a inicial */ }
         }));

@@ -1,7 +1,11 @@
 namespace Lazuli.Contracts;
 
 /// <summary>Um script salvo na biblioteca.</summary>
-public sealed record ScriptEntry(string Name, string Content, string Tag = "", string? Path = null);
+public sealed record ScriptEntry(string Name, string Content, string Tag = "", string? Path = null)
+{
+    /// <summary>Leitores de tela e listas leem isto: sem o override apareceria "ScriptEntry { Name = ..., Content = ... }".</summary>
+    public override string ToString() => Name;
+}
 
 /// <summary>Linha do console exibida na UI.</summary>
 public enum LogLevel { Info, Success, Warning, Error }
@@ -54,10 +58,40 @@ public interface IRunSession
     Task<IReadOnlyList<LogLine>> RunOnAsync(string source, IReadOnlyCollection<int>? pids, CancellationToken ct = default) =>
         RunAsync(source, ct);
 
-    /// <summary>Encerra processos do alvo (null = todos). Só pode mexer no processo do alvo, nunca em outros programas.</summary>
     /// <summary>Versão do alvo que este backend suporta (no Roblox, o nome da pasta: "version-xxxxxxxxxxxxxxxx"), ou null se não sabe. Pode consultar a rede.</summary>
     Task<string?> GetSupportedTargetVersionAsync(CancellationToken ct = default) => Task.FromResult<string?>(null);
 
+    /// <summary>
+    /// Pasta onde a versão suportada JÁ está instalada, quando só o backend sabe onde (ex.: um Roblox que o fornecedor do backend patchou).
+    /// null = não sabe (o app procura na própria pasta de downloads). O app confere o caminho antes de usá-lo.
+    /// </summary>
+    string? FindTargetInstall(string version) => null;
+
+    /// <summary>
+    /// false = o app NÃO pode baixar a versão oficial para este backend, porque ela não serviria (precisa de um preparo que só o fornecedor faz,
+    /// como um patch). Nesse caso a UI mostra <see cref="TargetVersionHelp"/> em vez de oferecer o download.
+    /// </summary>
+    bool CanDownloadTargetVersion => true;
+
+    /// <summary>Texto para quando a versão suportada não está instalada e <see cref="CanDownloadTargetVersion"/> é false.</summary>
+    string? TargetVersionHelp => null;
+
+    /// <summary>
+    /// true se a pasta do alvo que o app baixou já está pronta para este backend. A pasta é compartilhada entre os backends (o app guarda uma versão só), então o padrão é
+    /// "a versão oficial, sem patch de terceiros" (sem RobloxPlayerBeta_old.dll nem Madium.dll): uma pasta patchada por outro backend não serve.
+    /// Um backend que precisa de um preparo (como um patch) devolve false até prepará-la; o app então chama <see cref="PrepareTargetInstallAsync"/>
+    /// e, se a pasta continuar sem servir, baixa a versão oficial de novo.
+    /// </summary>
+    bool IsTargetInstallReady(string installDir) =>
+        !File.Exists(Path.Combine(installDir, "RobloxPlayerBeta_old.dll")) && !File.Exists(Path.Combine(installDir, "Madium.dll"));
+
+    /// <summary>
+    /// Termina de preparar a pasta que o app baixou (ex.: aplicar um patch), numa pasta do próprio app. Deve ser repetível, conferir tudo o que baixar
+    /// e lançar uma exceção com mensagem clara se falhar. <paramref name="progress"/> recebe (texto, fração 0..1).
+    /// </summary>
+    Task PrepareTargetInstallAsync(string installDir, string version, IProgress<(string Text, double Fraction)>? progress, CancellationToken ct = default) => Task.CompletedTask;
+
+    /// <summary>Encerra processos do alvo (null = todos). Só pode mexer no processo do alvo, nunca em outros programas.</summary>
     Task<IReadOnlyList<LogLine>> KillAsync(IReadOnlyCollection<int>? pids, CancellationToken ct = default) =>
         Task.FromResult<IReadOnlyList<LogLine>>([new(DateTime.Now, LogLevel.Warning, "This backend can't close the target.")]);
 }

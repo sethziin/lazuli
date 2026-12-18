@@ -325,6 +325,13 @@
   <Style Selector="Button.ghost:pressed /template/ ContentPresenter">
     <Setter Property="Background" Value="{StaticResource Active}" />
   </Style>
+  <!-- Os cartões de tema desenham o próprio estado; o hover do botão não deve cobrir o cartão. -->
+  <Style Selector="Button.ghost.theme-card:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource Clear}" />
+  </Style>
+  <Style Selector="Button.ghost.theme-card:pressed /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource Clear}" />
+  </Style>
   <Style Selector="Button.ghost.on">
     <Setter Property="Foreground" Value="{StaticResource Text}" />
   </Style>

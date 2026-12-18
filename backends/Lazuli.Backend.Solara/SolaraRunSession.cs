@@ -112,7 +112,9 @@ public sealed class SolaraRunSession : IRunSession
             _status = "Solara · iniciando…";
             SolaraNative.Event -= OnNativeEvent;
             SolaraNative.Event += OnNativeEvent;
-            SolaraNative.Load(copy);
+            // NativeLibrary.Load executa o inicializador nativo da DLL no thread chamador.
+            // Algumas versões do Solara demoram ou bloqueiam aqui; nunca bloquear o thread da UI.
+            await Task.Run(() => SolaraNative.Load(copy), ct);
 
             _startTried = true;
             var guid = Guid.NewGuid().ToString("D");

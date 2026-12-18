@@ -21,6 +21,9 @@ public partial class ScriptTab : ObservableObject
     public bool IsMain { get; }
     public bool CanClose => !IsMain;
 
+    /// <summary>Nome da aba para leitores de tela e listas (sem isto aparecia "Lazuli.UI.ViewModels.ScriptTab").</summary>
+    public override string ToString() => Title;
+
     /// <summary>Conteúdo diferente do último salvo.</summary>
     public bool IsDirty => Content != SavedContent;
 
@@ -49,6 +52,7 @@ public partial class MainViewModel : ObservableObject
     private readonly IScriptLibrary _libraryProvider;
     private List<ScriptEntry> _library = new();
     private readonly List<ConsoleItem> _allLog = new();
+    private int _logTextLength;
     private List<PaletteCommand> _commands = new();
 
     public AppSettings Settings { get; }
@@ -190,7 +194,20 @@ public partial class MainViewModel : ObservableObject
         foreach (var c in Clients.Where(c => c.IsAttached)) _autoAttachDone.Add(c.Pid);
     }
 
-    public string Status => _session.StatusText;
+    public string Status
+    {
+        get
+        {
+            var text = _session.StatusText;
+            var prefix = Backend.Id == BackendInfo.DemoId ? "Demo" : Backend.DisplayName;
+            var backendPrefix = prefix + " · ";
+            return text.StartsWith(backendPrefix, StringComparison.OrdinalIgnoreCase)
+                ? text[backendPrefix.Length..]
+                : text;
+        }
+    }
+    public string BackendStatusLabel => Backend.Id == BackendInfo.DemoId ? "" : Backend.DisplayName;
+    public bool ShowBackendStatusLabel => Backend.Id != BackendInfo.DemoId;
 
     /// <summary>Pasta da biblioteca, quando ela é uma pasta de verdade.</summary>
     public string? LibraryFolder => (_libraryProvider as FolderScriptLibrary)?.Folder;
@@ -220,8 +237,10 @@ public partial class MainViewModel : ObservableObject
     {
         _session = session;
         _libraryProvider = library;
-        _session.LogReceived += l => Avalonia.Threading.Dispatcher.UIThread.Post(() => Log(l.Level, l.Text, l.Time));
+        _session.LogReceived += OnSessionLog;
         Settings = settings;
+        HasAttachReport = File.Exists(CrashLog.AttachTracePath);
+        if (HasAttachReport) AttachProgressText = "Previous attach trace available";
         // grava as configurações agrupando mudanças seguidas (menos escrita em disco, bom em HD lento)
         Settings.PropertyChanged += (_, _) => { if (PersistenceEnabled) ScheduleSettingsSave(); };
         Settings.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(AppSettings.MultiClient)) ApplyMultiClient(announce: true); };
@@ -234,10 +253,25 @@ public partial class MainViewModel : ObservableObject
 
         ConsoleOpen = Settings.ShowOutputOnStart;
         RestoreSession();
+        InitializeMcpDiagnostics();
         Log(LogLevel.Info, "Ready.");
     }
 
     // ---------- Sessão ----------
+
+    private void OnSessionLog(LogLine line)
+    {
+        var bounded = line with { Text = LimitLogText(line.Text) };
+        Avalonia.Threading.Dispatcher.UIThread.Post(() => Log(bounded.Level, bounded.Text, bounded.Time));
+    }
+
+    public void StopBackgroundWork()
+    {
+        StopMcpDiagnostics();
+        _targetTimer?.Stop(); _autosave?.Stop(); _homeTimer?.Stop();
+        _saveCts?.Cancel(); _hubCts?.Cancel(); _hubDebounce?.Cancel(); _versionCts?.Cancel();
+        _session.LogReceived -= OnSessionLog;
+    }
 
     private void RestoreSession()
     {
@@ -254,26 +288,44 @@ public partial class MainViewModel : ObservableObject
     }
 
     private Avalonia.Threading.DispatcherTimer? _autosave;
-    private string? _lastSessionJson;
+    private SavedTab[]? _lastSessionSnapshot;
 
-    private void SaveSessionIfChanged()
+    internal void SaveSessionIfChanged()
     {
         if (!PersistenceEnabled || !Settings.RestoreTabs) return;
-        var snap = string.Join("\u0001", Tabs.Select(t => $"{t.Title}\u0002{t.Content}\u0002{t.FilePath}\u0002{t == SelectedTab}"));
-        if (snap == _lastSessionJson) return;
-        _lastSessionJson = snap;
-        SaveSession();
+        var snapshot = CaptureSession();
+        if (_lastSessionSnapshot is not null && snapshot.SequenceEqual(_lastSessionSnapshot)) return;
+        SaveSession(snapshot);
     }
+
+    private SavedTab[] CaptureSession() => Tabs.Select(t =>
+        new SavedTab(t.Title, t.Content, t.IsMain, t.FilePath, t.SavedContent, t == SelectedTab)).ToArray();
 
     /// <summary>Desligado no modo de captura de tela, para não tocar nos arquivos do usuário.</summary>
     public bool PersistenceEnabled { get; set; } = true;
 
-    public void SaveSession()
+    public bool SaveSession() => SaveSession(CaptureSession());
+
+    private bool SaveSession(SavedTab[] snapshot)
     {
-        if (!PersistenceEnabled) return;
-        if (Settings.RestoreTabs)
-            Storage.SaveSession(Tabs.Select(t => new SavedTab(t.Title, t.Content, t.IsMain, t.FilePath, t.SavedContent, t == SelectedTab)));
-        else Storage.ClearSession();
+        if (!PersistenceEnabled) return true;
+        var saved = Settings.RestoreTabs
+            ? Storage.SaveSession(snapshot)
+            : Storage.ClearSession();
+        if (saved) _lastSessionSnapshot = Settings.RestoreTabs ? snapshot : null;
+        else WarnStorage();
+        return saved;
+    }
+
+    private string? _lastStorageError;
+    private void WarnStorage()
+    {
+        var error = Storage.LastError ?? "The data couldn't be saved.";
+        if (_lastStorageError == error) return;
+        _lastStorageError = error;
+        Log(LogLevel.Error, "Couldn't save local data: " + error);
+        ConsoleOpen = true;
+        ShowToast("Couldn't save. Check Output before closing.");
     }
 
     // ---------- Navegação ----------
@@ -296,16 +348,19 @@ public partial class MainViewModel : ObservableObject
         {
             await Task.Delay(400, cts.Token);
             // confere de novo: o modo captura desliga a gravação depois de criar o VM, e uma gravação já agendada sobrescrevia as configurações reais
-            if (PersistenceEnabled) Storage.SaveSettings(Settings);
+            if (PersistenceEnabled && !Storage.SaveSettings(Settings)) WarnStorage();
         }
         catch (TaskCanceledException) { /* uma mudança mais nova reagendou */ }
+        finally { if (ReferenceEquals(_saveCts, cts)) _saveCts = null; cts.Dispose(); }
     }
 
     /// <summary>Grava já (ao fechar o app), cancelando qualquer gravação agendada.</summary>
-    public void FlushSettings()
+    public bool FlushSettings()
     {
         _saveCts?.Cancel();
-        if (PersistenceEnabled) Storage.SaveSettings(Settings);
+        var saved = !PersistenceEnabled || Storage.SaveSettings(Settings);
+        if (!saved) WarnStorage();
+        return saved;
     }
 
     public IReadOnlyList<Option<string>> PerformanceOptions { get; } =
@@ -422,7 +477,8 @@ public partial class MainViewModel : ObservableObject
     {
         try
         {
-            File.WriteAllText(path, tab.Content, new UTF8Encoding(false));
+            if (!Directory.Exists(Path.GetDirectoryName(Path.GetFullPath(path)))) throw new DirectoryNotFoundException("The destination folder doesn't exist.");
+            AtomicFile.WriteText(path, tab.Content);
             tab.FilePath = path;
             if (!tab.IsMain) tab.Title = Path.GetFileName(path);
             tab.SavedContent = tab.Content;
@@ -451,7 +507,7 @@ public partial class MainViewModel : ObservableObject
         SelectedTab = tab;
     }
 
-    private static bool NeedsConfirm(ScriptTab tab) => tab.IsDirty && !string.IsNullOrWhiteSpace(tab.Content);
+    private static bool NeedsConfirm(ScriptTab tab) => tab.IsDirty;
 
     [RelayCommand]
     private void CloseTab(ScriptTab? tab)
@@ -561,6 +617,7 @@ public partial class MainViewModel : ObservableObject
     // ---------- Confirmação ao fechar aba com alterações ----------
 
     private ScriptTab? _confirmTab;
+    private TaskCompletionSource<bool>? _exitDecision;
     [ObservableProperty] private bool _confirmOpen;
     [ObservableProperty] private string _confirmTitle = "";
     [ObservableProperty] private string _confirmText = "";
@@ -573,9 +630,34 @@ public partial class MainViewModel : ObservableObject
         ConfirmOpen = true;
     }
 
+    public Task<bool> ConfirmExitAsync()
+    {
+        if (!Tabs.Any(t => t.IsDirty)) return Task.FromResult(true);
+        if (_exitDecision is not null) return _exitDecision.Task;
+        _confirmTab = null;
+        _exitDecision = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        ConfirmTitle = "Save changes before closing?";
+        ConfirmText = "Some changes haven't been saved to files. Save them, discard them, or cancel closing.";
+        ConfirmOpen = true;
+        return _exitDecision.Task;
+    }
+
+    private void FinishExitDecision(bool close)
+    {
+        var pending = _exitDecision; _exitDecision = null; ConfirmOpen = false;
+        pending?.TrySetResult(close);
+    }
+
     [RelayCommand]
     private async Task ConfirmSave()
     {
+        if (_exitDecision is not null)
+        {
+            foreach (var tab in Tabs.Where(t => t.IsDirty).ToList())
+                if (SaveHandler is not { } save || !await save(tab, false)) return;
+            FinishExitDecision(true);
+            return;
+        }
         var t = _confirmTab;
         if (t is null) { ConfirmOpen = false; return; }
         var ok = SaveHandler is { } h && await h(t, false);
@@ -587,12 +669,13 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private void ConfirmDiscard()
     {
+        if (_exitDecision is not null) { FinishExitDecision(true); return; }
         var t = _confirmTab; ConfirmOpen = false; _confirmTab = null;
         if (t is not null) ForceClose(t);
     }
 
     [RelayCommand]
-    private void ConfirmCancel() { ConfirmOpen = false; _confirmTab = null; }
+    private void ConfirmCancel() { if (_exitDecision is not null) FinishExitDecision(false); ConfirmOpen = false; _confirmTab = null; }
 
     // ---------- Paleta de comandos (Ctrl+K) ----------
 
@@ -752,7 +835,9 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private void ClearConsole()
     {
+        _diagnosticStore?.ClearOutput();
         _allLog.Clear();
+        _logTextLength = 0;
         Console.Clear();
         OnPropertyChanged(nameof(WarnCount));
         OnPropertyChanged(nameof(ErrorCount));
@@ -780,24 +865,42 @@ public partial class MainViewModel : ObservableObject
         if (!_session.IsTargetRunning)
         {
             IsTargetRunning = false;
+            SetAttachStage("Target check failed", "Roblox was not running.");
             Log(LogLevel.Warning, "Roblox isn't open. Open the game and try again.");
             ShowToast("Open Roblox first");
             return;
         }
         IsAttaching = true;
         HasError = false;
+        var timer = Stopwatch.StartNew();
+        var stage = "Checking target";
+        SetAttachStage(stage, $"backend={Backend.Id}; targetRunning=true");
         try
         {
+            stage = "Calling backend";
+            SetAttachStage(stage, $"backend={Backend.Id}; status={_session.StatusText}");
             foreach (var l in await _session.AttachAsync())
                 Log(l.Level, l.Text, l.Time);
+            stage = "Reading connection state";
+            SetAttachStage(stage, $"backend={Backend.Id}; backendAttached={_session.IsAttached}");
             IsAttached = _session.IsAttached;
             HasError = !IsAttached; // não anexou: vermelho até a próxima tentativa
+            stage = IsAttached ? "Attach succeeded" : "Backend returned without attaching";
+            SetAttachStage(stage, $"backend={Backend.Id}; elapsedMs={timer.ElapsedMilliseconds}");
+            if (IsAttached) _ = RunAutoExecAsync(); // scripts da pasta Autoexec
         }
-        catch (Exception ex) { Log(LogLevel.Error, ex.Message); HasError = true; }
+        catch (Exception ex)
+        {
+            HasError = true;
+            SetAttachStage("Attach threw", $"backend={Backend.Id}; stage={stage}; error={ex.GetType().Name}: {ex.Message}");
+            Log(LogLevel.Error, ex.Message);
+        }
         finally
         {
             IsAttaching = false;
             OnPropertyChanged(nameof(Status));
+            SetAttachStage(IsAttached ? "Ready — attached" : HasError ? "Attach failed — copy report for details" : "Ready",
+                $"backend={Backend.Id}; elapsedMs={timer.ElapsedMilliseconds}");
             _ = RefreshClients();
             if (!IsAttached) _ = CheckVersionAfterAttach();
         }
@@ -840,17 +943,34 @@ public partial class MainViewModel : ObservableObject
         Log(LogLevel.Info, "Saved session cleared.");
     }
 
-    /// <summary>Teto de linhas no Output: sessões longas não crescem a memória nem a lista na tela.</summary>
+    /// <summary>Limites de linhas, texto por mensagem e texto total retido no Output.</summary>
     internal const int MaxLogLines = 1000;
+    internal const int MaxLogTextLength = 16 * 1024;
+    internal const int MaxLogCharacters = 2 * 1024 * 1024;
+
+    private static string LimitLogText(string text)
+    {
+        if (text.Length <= MaxLogTextLength) return text;
+        const string suffix = "… [truncated]";
+        var length = MaxLogTextLength - suffix.Length;
+        if (char.IsHighSurrogate(text[length - 1])) length--;
+        return text[..length] + suffix;
+    }
 
     internal void Log(LogLevel level, string text, DateTime? time = null)
     {
+        _diagnosticStore?.Append(level.ToString(), text, new DateTimeOffset(time ?? DateTime.Now));
+        text = LimitLogText(text);
         var item = new ConsoleItem((time ?? DateTime.Now).ToString("HH:mm:ss"), text, level.ToString());
         _allLog.Add(item);
-        // poda em lotes (a cada 200 linhas além do teto) para não reconstruir a lista a cada linha
-        if (_allLog.Count > MaxLogLines + 200)
+        _logTextLength += text.Length;
+        // Poda linhas curtas em lotes; mensagens longas respeitam o orçamento a cada inclusão.
+        if (_allLog.Count > MaxLogLines + 200 || _logTextLength > MaxLogCharacters)
         {
-            _allLog.RemoveRange(0, _allLog.Count - MaxLogLines);
+            var removed = 0;
+            while (_allLog.Count - removed > MaxLogLines || _logTextLength > MaxLogCharacters)
+                _logTextLength -= _allLog[removed++].Text.Length;
+            _allLog.RemoveRange(0, removed);
             RebuildConsole();
         }
         else if (Passes(item)) Console.Add(item);

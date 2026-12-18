@@ -222,10 +222,38 @@ public static partial class RobloxDeployer
     }
 
     /// <summary>Abre o app do Roblox nessa versão (sem link de jogo: o jogo é escolhido dentro do Roblox).</summary>
-    public static void Launch(string version)
+    public static void Launch(string version) => LaunchFrom(Path.GetDirectoryName(PlayerPath(version))!);
+
+    /// <summary>Pasta onde o Roblox fica instalado normalmente (%LOCALAPPDATA%\Roblox\Versions). Só é lida para achar uma versão já pronta (ex.: patchada por um backend).</summary>
+    public static string SystemVersionsDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Roblox", "Versions");
+
+    /// <summary>
+    /// Confere uma pasta de instalação indicada por um backend antes de abrir o Roblox dela: o nome tem que ser a versão pedida, ela só pode estar
+    /// dentro da pasta do Lazuli ou do Roblox instalado, sem links simbólicos no caminho, e tem que conter o RobloxPlayerBeta.exe.
+    /// </summary>
+    public static bool IsSafeInstallDir(string? dir, string version, IEnumerable<string>? allowedParents = null)
     {
-        var exe = PlayerPath(version);
-        Process.Start(new ProcessStartInfo(exe, "--app") { WorkingDirectory = Path.GetDirectoryName(exe)!, UseShellExecute = false })?.Dispose();
+        try
+        {
+            if (string.IsNullOrWhiteSpace(dir) || !IsValidVersion(version)) return false;
+            var full = Path.GetFullPath(dir).TrimEnd('\\');
+            if (!Path.GetFileName(full).Equals(version, StringComparison.OrdinalIgnoreCase)) return false;
+            var parent = Path.GetDirectoryName(full);
+            if (parent is null) return false;
+            var okParent = (allowedParents ?? [Root, SystemVersionsDir]).Any(r => string.Equals(Path.GetFullPath(r).TrimEnd('\\'), parent, StringComparison.OrdinalIgnoreCase));
+            if (!okParent) return false;
+            if (new DirectoryInfo(full).Attributes.HasFlag(FileAttributes.ReparsePoint)) return false;
+            var exe = Path.Combine(full, PlayerExe);
+            return File.Exists(exe) && !File.GetAttributes(exe).HasFlag(FileAttributes.ReparsePoint);
+        }
+        catch { return false; }
+    }
+
+    /// <summary>Abre o RobloxPlayerBeta.exe de uma pasta já conferida (veja <see cref="IsSafeInstallDir"/>).</summary>
+    public static void LaunchFrom(string dir)
+    {
+        var exe = Path.Combine(dir, PlayerExe);
+        Process.Start(new ProcessStartInfo(exe, "--app") { WorkingDirectory = dir, UseShellExecute = false })?.Dispose();
     }
 
     /// <summary>Fecha os Roblox abertos (só o processo do Roblox).</summary>

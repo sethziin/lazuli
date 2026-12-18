@@ -1,10 +1,17 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/Lazuli.Contracts/Lazuli.Contracts.csproj" />
+    <Project Path="src/Lazuli.Diagnostics/Lazuli.Diagnostics.csproj" />
+    <Project Path="src/Lazuli.Diagnostics.Mcp/Lazuli.Diagnostics.Mcp.csproj" />
     <Project Path="src/Lazuli.UI/Lazuli.UI.csproj" />
   </Folder>
   <Folder Name="/backends/">
     <Project Path="backends/Lazuli.Backend.Solara/Lazuli.Backend.Solara.csproj" />
+    <Project Path="backends/Lazuli.Backend.Xeno/Lazuli.Backend.Xeno.csproj" />
+    <Project Path="backends/Lazuli.Backend.Madium/Lazuli.Backend.Madium.csproj" />
     <Project Path="backends/Lazuli.Backend.TestFixture/Lazuli.Backend.TestFixture.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Lazuli.RegressionTests/Lazuli.RegressionTests.csproj" />
   </Folder>
 </Solution>

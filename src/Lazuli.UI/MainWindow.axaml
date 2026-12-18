@@ -3,6 +3,7 @@
         xmlns:ae="https://github.com/avaloniaui/avaloniaedit"
         xmlns:chrome="using:Avalonia.Controls.Chrome"
         xmlns:vm="using:Lazuli.UI.ViewModels"
+        xmlns:editing="using:Lazuli.UI.Editing"
         xmlns:c="using:Lazuli.Contracts"
         xmlns:local="using:Lazuli.UI"
         x:Class="Lazuli.UI.MainWindow"
@@ -29,9 +30,6 @@
       <StackPanel Grid.Column="0" Orientation="Horizontal" Margin="16,0,20,0" VerticalAlignment="Center" IsHitTestVisible="False">
         <Panel>
           <Image Source="avares://Lazuli/Assets/lazuli.png" Width="22" Height="22" RenderOptions.BitmapInterpolationMode="HighQuality" />
-          <!-- layout simples: o status vira só uma bolinha no canto do ícone -->
-          <Ellipse Classes="dot" Width="11" Height="11" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-3,-4,0"
-                   Fill="{Binding StatusDot}" Stroke="{StaticResource Chrome}" StrokeThickness="2" IsVisible="{Binding IsSimple}" />
         </Panel>
       </StackPanel>
 
@@ -56,7 +54,7 @@
                     <TextBox Classes="rename" Text="{Binding EditTitle}" IsVisible="{Binding IsRenaming}" />
                     <Ellipse Width="6" Height="6" Fill="{StaticResource Muted}" VerticalAlignment="Center"
                              IsVisible="{Binding ShowDirty}" />
-                    <Button Classes="ghost tabclose" Width="18" Height="18" CornerRadius="4"
+                    <Button Classes="ghost tabclose" Width="18" Height="18" CornerRadius="4" AutomationProperties.Name="Close tab"
                             IsVisible="{Binding CanClose}"
                             Command="{Binding $parent[Window].((vm:MainViewModel)DataContext).CloseTabCommand}"
                             CommandParameter="{Binding}">
@@ -67,7 +65,7 @@
               </DataTemplate>
             </ListBox.ItemTemplate>
           </ListBox>
-          <Button x:Name="NewTabBtn" Classes="ghost" Width="28" Height="28" Margin="6,0,8,0" VerticalAlignment="Center"
+          <Button x:Name="NewTabBtn" Classes="ghost" Width="28" Height="28" Margin="6,0,8,0" VerticalAlignment="Center" AutomationProperties.Name="New script"
                   Command="{Binding NewTabCommand}">
             <local:Ico Data="{StaticResource IconPlus}" Width="15" Height="15" />
           </Button>
@@ -103,14 +101,14 @@
       </StackPanel>
 
       <StackPanel Grid.Column="3" Orientation="Horizontal">
-        <Button Classes="caption" Height="44" x:Name="MinBtn">
-          <Rectangle Width="10" Height="1" Fill="{Binding $parent[Button].Foreground}" />
+        <Button Classes="caption" Height="44" x:Name="MinBtn" AutomationProperties.Name="Minimize">
+          <Rectangle Width="12" Height="2" Fill="{Binding $parent[Button].Foreground}" />
         </Button>
-        <Button Classes="caption" Height="44" x:Name="MaxBtn">
-          <local:Ico Data="{StaticResource IconMax}" Width="11" Height="11" Thickness="1.3" />
+        <Button Classes="caption" Height="44" x:Name="MaxBtn" AutomationProperties.Name="Maximize">
+          <local:Ico Data="{StaticResource IconMax}" Width="12" Height="12" Thickness="2" />
         </Button>
-        <Button Classes="caption close" Height="44" x:Name="CloseBtn">
-          <local:Ico Data="{StaticResource IconClose}" Width="11" Height="11" Thickness="1.3" />
+        <Button Classes="caption close" Height="44" x:Name="CloseBtn" AutomationProperties.Name="Close">
+          <local:Ico Data="{StaticResource IconClose}" Width="12" Height="12" Thickness="2" />
         </Button>
       </StackPanel>
     </Grid>
@@ -118,9 +116,9 @@
     <!-- Corpo -->
     <Grid Grid.Row="1" ColumnDefinitions="Auto,Auto,*">
 
-      <Border Grid.Column="0" Background="{StaticResource Chrome}" IsVisible="{Binding !IsSimple}" />
+      <Border Grid.Column="0" Background="{StaticResource Chrome}" IsVisible="{Binding ShowActivityRail}" />
       <!-- Barra de atividades -->
-      <DockPanel Grid.Column="0" Margin="0,6" Width="52" IsVisible="{Binding !IsSimple}">
+      <DockPanel Grid.Column="0" Margin="0,6" Width="52" IsVisible="{Binding ShowActivityRail}">
         <Button DockPanel.Dock="Bottom" Classes="rail" Command="{Binding OpenSettingsCommand}" AutomationProperties.Name="Settings">
           <local:Ico Data="{StaticResource IconSettings}" Width="16" Height="16" />
         </Button>
@@ -170,7 +168,7 @@
           </Button>
         </StackPanel>
       </DockPanel>
-      <Border Grid.Column="1" Classes="vline" IsVisible="{Binding !IsSimple}" />
+      <Border Grid.Column="1" Classes="vline" IsVisible="{Binding ShowActivityRail}" />
 
       <!-- Área de trabalho: plana, separada só por linhas finas -->
       <Border Grid.Column="2">
@@ -181,14 +179,14 @@
             <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Height="40" Margin="16,0,8,0">
               <TextBlock Classes="section" Text="SCRIPTS" VerticalAlignment="Center" />
               <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-                <Button Classes="ghost" Width="26" Height="26" Command="{Binding ReloadLibraryCommand}">
+                <Button Classes="ghost" Width="26" Height="26" Command="{Binding ReloadLibraryCommand}" AutomationProperties.Name="Reload scripts">
                   <local:Ico Data="{StaticResource IconRefresh}" Width="15" Height="15" />
                 </Button>
-                <Button Classes="ghost" Width="26" Height="26" Command="{Binding OpenLibraryFolderCommand}"
+                <Button Classes="ghost" Width="26" Height="26" Command="{Binding OpenLibraryFolderCommand}" AutomationProperties.Name="Open scripts folder"
                         IsVisible="{Binding HasLibraryFolder}">
                   <local:Ico Data="{StaticResource IconOpen}" Width="15" Height="15" />
                 </Button>
-                <Button Classes="ghost" Width="26" Height="26" Command="{Binding NewTabCommand}">
+                <Button Classes="ghost" Width="26" Height="26" Command="{Binding NewTabCommand}" AutomationProperties.Name="New script">
                   <local:Ico Data="{StaticResource IconPlus}" Width="15" Height="15" />
                 </Button>
               </StackPanel>
@@ -220,11 +218,11 @@
                 <TextBlock Classes="faint" FontSize="11" Text="{Binding ClientsCountText}" VerticalAlignment="Center" />
               </StackPanel>
               <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-                <Button Classes="ghost" Width="26" Height="26" Command="{Binding SelectAllClientsCommand}"
+                <Button Classes="ghost" Width="26" Height="26" Command="{Binding SelectAllClientsCommand}" AutomationProperties.Name="Select all clients"
                         IsEnabled="{Binding HasClients}">
                   <local:Ico Data="{StaticResource IconCheck}" Width="15" Height="15" />
                 </Button>
-                <Button Classes="ghost" Width="26" Height="26" Command="{Binding RefreshClientsNowCommand}">
+                <Button Classes="ghost" Width="26" Height="26" Command="{Binding RefreshClientsNowCommand}" AutomationProperties.Name="Refresh clients">
                   <local:Ico Data="{StaticResource IconRefresh}" Width="15" Height="15" />
                 </Button>
               </StackPanel>
@@ -333,6 +331,9 @@
                         <TextBlock Text="Clear" Foreground="{Binding $parent[Button].Foreground}" />
                       </StackPanel>
                     </Button>
+                    <Button Classes="secondary" Height="30" Padding="10,0" Command="{Binding InspectScriptCommand}" IsVisible="{Binding !IsSimple}">
+                      <TextBlock Text="Inspect" />
+                    </Button>
                   </StackPanel>
                   <!-- Paleta de comandos -->
                   <!-- layout simples: o Attach fica aqui embaixo, à direita -->
@@ -364,7 +365,7 @@
             </Border>
 
             <!-- Script Hub (ScriptBlox) -->
-            <Panel Grid.Row="0" Grid.RowSpan="2" IsVisible="{Binding HubOpen}">
+            <Panel Grid.Row="0" Grid.RowSpan="2" IsVisible="{Binding HubVisible}">
               <DockPanel Margin="28,20,28,0">
                 <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,14">
                   <StackPanel Spacing="3" VerticalAlignment="Center">
@@ -457,40 +458,49 @@
               </DockPanel>
             </Panel>
 
-            <!-- Auto-execute (placeholder) -->
-            <Panel Grid.Row="0" Grid.RowSpan="2" IsVisible="{Binding AutoExecOpen}">
+            <!-- Auto-execute: scripts da pasta Autoexec rodam sozinhos depois de cada Attach -->
+            <Panel Grid.Row="0" Grid.RowSpan="2" IsVisible="{Binding AutoExecVisible}">
               <StackPanel Margin="28,20,28,16" Spacing="16" MaxWidth="720" HorizontalAlignment="Left">
                 <Grid ColumnDefinitions="*,Auto">
-                  <StackPanel Spacing="4">
+                  <StackPanel Spacing="4" Margin="0,0,16,0">
                     <TextBlock Text="Auto-execute" FontSize="20" FontWeight="SemiBold" />
-                    <TextBlock Classes="faint" FontSize="12" Text="Scripts that run automatically after Attach — preview" />
+                    <TextBlock Classes="faint" FontSize="12" TextWrapping="Wrap" Text="Scripts in your Autoexec folder run automatically after every Attach, in alphabetical order." />
                   </StackPanel>
-                  <Button Grid.Column="1" Classes="secondary" Content="Add script" VerticalAlignment="Center" Command="{Binding PlaceholderCommand}" />
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <Button Classes="secondary" Content="Refresh" Command="{Binding RefreshAutoExecCommand}" />
+                    <Button Classes="secondary" Content="Open folder" Command="{Binding OpenAutoExecFolderCommand}" />
+                  </StackPanel>
                 </Grid>
-                <Border Background="{StaticResource Lift}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8">
+                <Border Background="{StaticResource Lift}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8"
+                        IsVisible="{Binding HasAutoExecScripts}">
                   <ItemsControl ItemsSource="{Binding AutoExecScripts}">
                     <ItemsControl.ItemTemplate>
                       <DataTemplate x:DataType="vm:AutoExecItem">
                         <Grid ColumnDefinitions="Auto,*,Auto" Height="44" Margin="14,0">
                           <local:Ico Data="{StaticResource IconFile}" Width="15" Height="15" Brush="{StaticResource Faint}" Margin="0,0,12,0" />
-                          <TextBlock Grid.Column="1" Text="{Binding Name}" FontFamily="{StaticResource Mono}" FontSize="12.5" VerticalAlignment="Center" />
-                          <ToggleSwitch Grid.Column="2" IsChecked="{Binding Enabled}" OnContent="" OffContent="" VerticalAlignment="Center" />
+                          <TextBlock Grid.Column="1" Text="{Binding Name}" FontFamily="{StaticResource Mono}" FontSize="12.5" VerticalAlignment="Center"
+                                     TextTrimming="CharacterEllipsis" />
+                          <ToggleSwitch Grid.Column="2" IsChecked="{Binding Enabled}" OnContent="" OffContent="" VerticalAlignment="Center" AutomationProperties.Name="{Binding Name}" />
                         </Grid>
                       </DataTemplate>
                     </ItemsControl.ItemTemplate>
                   </ItemsControl>
                 </Border>
+                <Border Background="{StaticResource Lift}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="18,16"
+                        IsVisible="{Binding NoAutoExecScripts}">
+                  <TextBlock Classes="muted" TextWrapping="Wrap"
+                             Text="No scripts yet. Press Open folder and drop .lua files in it (name them 01-, 02-… to control the order). They run after the next Attach." />
+                </Border>
                 <TextBlock Classes="section" Text="OPTIONS" Margin="0,6,0,0" />
                 <StackPanel Spacing="10">
-                  <CheckBox Content="Run auto-execute scripts on every Attach" IsChecked="True" />
-                  <CheckBox Content="Auto-attach when Roblox opens" />
-                  <CheckBox Content="Unlock FPS" />
+                  <CheckBox Content="Run auto-execute scripts after every Attach" IsChecked="{Binding Settings.AutoExecEnabled}" />
+                  <CheckBox Content="Auto-attach when Roblox opens" IsChecked="{Binding Settings.AutoAttach}" />
                 </StackPanel>
               </StackPanel>
             </Panel>
 
             <!-- Home (tela inicial): cobre o editor e a barra dele; o Output continua embaixo -->
-            <Panel Grid.Row="0" Grid.RowSpan="2" IsVisible="{Binding HomeOpen}" ClipToBounds="True">
+            <Panel Grid.Row="0" Grid.RowSpan="2" IsVisible="{Binding HomeVisible}" ClipToBounds="True">
               <StackPanel Margin="28,18,28,16" Spacing="14" MaxWidth="980" HorizontalAlignment="Stretch">
 
                 <!-- cabeçalho -->
@@ -624,13 +634,13 @@
                   </Button>
                 </StackPanel>
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-                  <Button Classes="ghost" Width="24" Height="24" Command="{Binding CopyConsoleCommand}">
+                  <Button Classes="ghost" Width="24" Height="24" Command="{Binding CopyConsoleCommand}" AutomationProperties.Name="Copy output">
                     <local:Ico Data="{StaticResource IconCopy}" Width="14" Height="14" />
                   </Button>
-                  <Button Classes="ghost" Width="24" Height="24" Command="{Binding ClearConsoleCommand}">
+                  <Button Classes="ghost" Width="24" Height="24" Command="{Binding ClearConsoleCommand}" AutomationProperties.Name="Clear output">
                     <local:Ico Data="{StaticResource IconTrash}" Width="14" Height="14" />
                   </Button>
-                  <Button Classes="ghost" Width="24" Height="24" Command="{Binding ToggleConsoleCommand}" AutomationProperties.Name="Output">
+                  <Button Classes="ghost" Width="24" Height="24" Command="{Binding ToggleConsoleCommand}" AutomationProperties.Name="Close output">
                     <local:Ico Data="{StaticResource IconClose}" Width="11" Height="11" />
                   </Button>
                 </StackPanel>
@@ -655,20 +665,49 @@
     </Grid>
 
     <!-- Status -->
+    <Border Grid.Row="2" Background="{StaticResource Chrome}" IsVisible="{Binding IsSimple}" />
+    <Border Grid.Row="2" Classes="hline" VerticalAlignment="Top" IsVisible="{Binding IsSimple}" />
+    <Grid Grid.Row="2" ColumnDefinitions="*,Auto" Margin="14,0" Height="32" IsVisible="{Binding IsSimple}">
+      <Grid ColumnDefinitions="7,Auto,Auto,Auto,Auto,Auto,*" VerticalAlignment="Center">
+        <Ellipse Classes="dot" Width="7" Height="7" Fill="{Binding StatusDot}" VerticalAlignment="Center" />
+        <TextBlock Grid.Column="1" Margin="8,0,0,0" FontSize="11.5" FontWeight="Medium" Text="{Binding ConnectionText}" Foreground="{Binding ConnectionBrush}" TextTrimming="CharacterEllipsis" MaxWidth="150" VerticalAlignment="Center" />
+        <TextBlock Grid.Column="2" Margin="8,0,0,0" Classes="faint" Text="·" VerticalAlignment="Center" />
+        <TextBlock Grid.Column="3" Margin="8,0,0,0" Classes="muted" Text="{Binding BackendStatusLabel}" IsVisible="{Binding ShowBackendStatusLabel}" VerticalAlignment="Center" />
+        <TextBlock Grid.Column="4" Margin="8,0,0,0" Classes="faint" Text="·" IsVisible="{Binding ShowBackendStatusLabel}" VerticalAlignment="Center" />
+        <TextBlock Grid.Column="5" Margin="8,0,0,0" Classes="muted" Text="{Binding Status}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+      </Grid>
+      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+        <TextBlock x:Name="SimpleCaretText" Classes="muted" FontSize="11.5" Text="Ln 1, Col 1" VerticalAlignment="Center" />
+        <TextBlock Classes="muted" FontSize="11.5" Text="UTF-8" VerticalAlignment="Center" />
+        <TextBlock Classes="muted" FontSize="11.5" Text="Lua" VerticalAlignment="Center" />
+      </StackPanel>
+    </Grid>
     <Border Grid.Row="2" Background="{StaticResource Chrome}" IsVisible="{Binding !IsSimple}" />
     <Border Grid.Row="2" Classes="hline" VerticalAlignment="Top" IsVisible="{Binding !IsSimple}" />
-    <Grid Grid.Row="2" ColumnDefinitions="*,Auto" Margin="16,0,16,0" Height="28" IsVisible="{Binding !IsSimple}">
-      <!-- translateY(1px) = desce 1 px: a altura das maiúsculas (o que o olho vê) fica no centro da barra; o centro da caixa da fonte fica 1 px acima -->
-      <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" RenderTransform="translateY(1px)">
+    <Grid Grid.Row="2" ColumnDefinitions="*,Auto" Margin="14,0" Height="32" IsVisible="{Binding !IsSimple}">
+      <Grid ColumnDefinitions="7,Auto,Auto,Auto,Auto,Auto,*,Auto" VerticalAlignment="Center">
         <Ellipse Classes="dot" Width="7" Height="7" Fill="{Binding StatusDot}" VerticalAlignment="Center" />
-        <TextBlock FontSize="11.5" FontWeight="Medium" Text="{Binding ConnectionText}" Foreground="{Binding ConnectionBrush}" />
-        <TextBlock Classes="faint" FontSize="11.5" Text="·" />
-        <TextBlock Classes="muted" FontSize="11.5" Text="{Binding Status}" />
-      </StackPanel>
-      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="16" VerticalAlignment="Center" RenderTransform="translateY(1px)">
-        <TextBlock x:Name="CaretText" Classes="muted" FontSize="11.5" Text="Ln 1, Col 1" />
-        <TextBlock Classes="muted" FontSize="11.5" Text="UTF-8" />
-        <TextBlock Classes="muted" FontSize="11.5" Text="Lua" />
+        <TextBlock Grid.Column="1" Margin="8,0,0,0" FontSize="11.5" FontWeight="Medium" Text="{Binding ConnectionText}" Foreground="{Binding ConnectionBrush}" TextTrimming="CharacterEllipsis" MaxWidth="150" VerticalAlignment="Center" />
+        <TextBlock Grid.Column="2" Margin="8,0,0,0" Classes="faint" Text="·" VerticalAlignment="Center" />
+        <TextBlock Grid.Column="3" Margin="8,0,0,0" Classes="muted" Text="{Binding BackendStatusLabel}" IsVisible="{Binding ShowBackendStatusLabel}" VerticalAlignment="Center" />
+        <TextBlock Grid.Column="4" Margin="8,0,0,0" Classes="faint" Text="·" IsVisible="{Binding ShowBackendStatusLabel}" VerticalAlignment="Center" />
+        <TextBlock Grid.Column="5" Margin="8,0,0,0" Classes="muted" Text="{Binding Status}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+        <Button Grid.Column="7" Classes="ghost" Width="24" Height="24" Margin="8,0,0,0" Padding="0" Command="{Binding CopyAttachReportCommand}" IsVisible="{Binding HasAttachReport}" AutomationProperties.Name="Copy attach report">
+          <local:Ico Data="{StaticResource IconCopy}" Width="12" Height="12" />
+        </Button>
+      </Grid>
+      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+        <Button Classes="ghost" Height="24" Padding="4,0" Command="{Binding ShowEditorIssuesCommand}">
+          <TextBlock Classes="muted" FontSize="10.5" Text="{Binding EditorDiagnosticsSummary}" MaxWidth="160" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+        </Button>
+        <ComboBox x:Name="FunctionPicker" Width="130" Height="24" FontSize="10.5" ItemsSource="{Binding EditorFunctions}" SelectedIndex="0">
+          <ComboBox.ItemTemplate>
+            <DataTemplate x:DataType="vm:EditorFunctionItem"><TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" /></DataTemplate>
+          </ComboBox.ItemTemplate>
+        </ComboBox>
+        <TextBlock x:Name="CaretText" Classes="muted" FontSize="11.5" Text="Ln 1, Col 1" VerticalAlignment="Center" />
+        <TextBlock Classes="muted" FontSize="11.5" Text="UTF-8" VerticalAlignment="Center" />
+        <TextBlock Classes="muted" FontSize="11.5" Text="Lua" VerticalAlignment="Center" />
       </StackPanel>
     </Grid>
   </Grid>
@@ -772,6 +811,102 @@
           </ListBox.ItemTemplate>
         </ListBox>
       </DockPanel>
+    </Border>
+  </Grid>
+
+  <!-- Avisos estruturais Luau, produzidos localmente sem executar o script. -->
+  <Grid x:Name="EditorIssuesLayer" IsVisible="{Binding EditorIssuesOpen}">
+    <Border Background="#99000000" />
+    <Border Classes="card" Width="500" MaxHeight="480" Padding="20" HorizontalAlignment="Center" VerticalAlignment="Center">
+      <Grid RowDefinitions="Auto,Auto,*,Auto" RowSpacing="10">
+        <TextBlock Text="Editor diagnostics" FontSize="16" FontWeight="SemiBold" />
+        <TextBlock Grid.Row="1" Classes="muted" Text="Basic structural checks only. Luau syntax and type checking are not exhaustive." TextWrapping="Wrap" />
+        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+          <StackPanel Spacing="6">
+            <TextBlock Classes="faint" Text="No obvious structural issues found." IsVisible="{Binding !HasEditorIssues}" />
+            <ItemsControl ItemsSource="{Binding EditorIssues}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="editing:LuauIssue">
+                  <Button Classes="menuitem" HorizontalContentAlignment="Stretch"
+                          Command="{Binding $parent[Window].((vm:MainViewModel)DataContext).NavigateToIssueCommand}"
+                          CommandParameter="{Binding}">
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                      <TextBlock Classes="faint" FontFamily="{StaticResource Mono}" Text="{Binding Line}" />
+                      <TextBlock Grid.Column="1" Text="{Binding Message}" TextWrapping="Wrap" />
+                    </Grid>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </ScrollViewer>
+        <Button Grid.Row="3" Classes="secondary" Content="Close" HorizontalAlignment="Right" Command="{Binding CloseEditorIssuesCommand}" />
+      </Grid>
+    </Border>
+  </Grid>
+
+  <!-- Completion manual com Ctrl+Space; sugestões locais, sem carregar serviços externos. -->
+  <Grid x:Name="CompletionLayer" IsVisible="False">
+    <Border x:Name="CompletionScrim" Background="#99000000" />
+    <Border Classes="card" Width="460" MaxHeight="440" HorizontalAlignment="Center" VerticalAlignment="Center">
+      <DockPanel>
+        <TextBox x:Name="CompletionBox" DockPanel.Dock="Top" Classes="palette" PlaceholderText="Filter Luau and Roblox symbols…" />
+        <Border DockPanel.Dock="Top" Classes="hline" />
+        <ListBox x:Name="CompletionList" Classes="palette" MaxHeight="360" Margin="6">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="local:CodeCompletionSuggestion">
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Text="{Binding Label}" FontFamily="{StaticResource Mono}" />
+                <TextBlock Grid.Column="1" Classes="faint" Text="{Binding Detail}" />
+              </Grid>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </DockPanel>
+    </Border>
+  </Grid>
+
+  <!-- Inspeção estática: não executa o texto nem consulta os endereços encontrados. -->
+  <Grid x:Name="InspectorLayer" IsVisible="{Binding ScriptInspectorOpen}">
+    <Border Background="#99000000" />
+    <Border Classes="card" Width="580" MaxHeight="540" Padding="20" HorizontalAlignment="Center" VerticalAlignment="Center">
+      <Grid RowDefinitions="Auto,Auto,Auto,*,Auto" RowSpacing="10">
+        <Grid ColumnDefinitions="*,Auto">
+          <StackPanel Spacing="3">
+            <TextBlock Text="Script inspection" FontSize="16" FontWeight="SemiBold" />
+            <TextBlock Classes="muted" Text="{Binding InspectionOrigin}" TextTrimming="CharacterEllipsis" />
+          </StackPanel>
+          <Button Grid.Column="1" Classes="ghost" Width="28" Height="28" Command="{Binding CloseScriptInspectorCommand}" AutomationProperties.Name="Close script inspection">
+            <local:Ico Data="{StaticResource IconClose}" Width="13" Height="13" />
+          </Button>
+        </Grid>
+        <TextBlock Grid.Row="1" Classes="faint" FontFamily="{StaticResource Mono}" FontSize="10.5" Text="{Binding InspectionHash}" TextWrapping="Wrap" />
+        <TextBlock Grid.Row="2" Classes="muted" TextWrapping="Wrap" Text="{Binding InspectionSummary}" />
+        <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto">
+          <StackPanel Spacing="7">
+            <TextBlock Classes="faint" Text="No known indicators found. That does not prove the script is safe." IsVisible="{Binding !HasInspectionFindings}" />
+            <ItemsControl ItemsSource="{Binding ScriptInspectionFindings}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:ScriptInspectionItem">
+                  <Border Classes="srow" Padding="10" Margin="0,0,0,2">
+                    <StackPanel Spacing="4">
+                      <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock Text="{Binding Category}" FontWeight="SemiBold" />
+                        <TextBlock Grid.Column="1" Classes="faint" Text="{Binding Lines}" />
+                      </Grid>
+                      <TextBlock FontFamily="{StaticResource Mono}" Text="{Binding Indicator}" Foreground="{StaticResource Accent}" TextWrapping="Wrap" />
+                      <TextBlock Classes="muted" FontSize="11.5" Text="{Binding Detail}" TextWrapping="Wrap" />
+                    </StackPanel>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </ScrollViewer>
+        <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+          <Button Classes="secondary" Content="Close" Command="{Binding CloseScriptInspectorCommand}" />
+        </StackPanel>
+      </Grid>
     </Border>
   </Grid>
 

@@ -20,8 +20,49 @@ public partial class App : Application
     public override void OnFrameworkInitializationCompleted()
     {
         // erro numa ação da tela: registra e segue (um clique com problema não deve derrubar o app inteiro)
-        Dispatcher.UIThread.UnhandledException += (_, e) => { CrashLog.Write("interface", e.Exception); e.Handled = true; };
-        ThemeManager.Attach(Program.EarlySettings); // cores e imagem de fundo escolhidas, antes de qualquer janela aparecer
+        Dispatcher.UIThread.UnhandledException += (_, e) =>
+        {
+            CrashLog.Write("interface", e.Exception);
+            e.Handled = Program.UiReady; // initialization failures must reach the startup recovery path
+            if (e.Handled && ApplicationLifetime is IClassicDesktopStyleApplicationLifetime lifetime
+                && lifetime.MainWindow?.DataContext is MainViewModel vm)
+            {
+                vm.Log(LogLevel.Error, "An interface action failed. Your open scripts are still available; save them before restarting.");
+                vm.ConsoleOpen = true;
+            }
+        };
+#if DEBUG
+        // Prévia isolada: a interface e o tema compartilham as preferências em memória.
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime previewDesktop
+            && Environment.GetEnvironmentVariable("LAZULI_PREVIEW") == "1")
+        {
+            var previewSettings = new AppSettings
+            {
+                RestoreTabs = false,
+                SimpleLayout = Environment.GetEnvironmentVariable("LAZULI_LAYOUT") == "simple",
+                ShowSplash = false
+            };
+            ThemeManager.ExperimentalTransparentPreview =
+                Environment.GetEnvironmentVariable("LAZULI_TRANSPARENT_PREVIEW") == "1";
+            if (ThemeManager.ExperimentalTransparentPreview) previewSettings.BackgroundImage = null;
+            var previewImages = Path.Combine(Path.GetTempPath(), $"Lazuli-preview-{Guid.NewGuid():N}");
+            ThemeManager.Attach(previewSettings, previewImages);
+            previewDesktop.Exit += (_, _) =>
+            {
+                ThemeManager.CleanOldImages(null);
+                try { Directory.Delete(previewImages); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            };
+            var previewVm = new MainViewModel(new MockScriptLibrary(), new MockRunSession(), previewSettings)
+                { PersistenceEnabled = false };
+            if (Environment.GetEnvironmentVariable("LAZULI_PREVIEW_SETTINGS") == "1") previewVm.SettingsOpen = true;
+            previewDesktop.MainWindow = new MainWindow { DataContext = previewVm };
+            base.OnFrameworkInitializationCompleted();
+            return;
+        }
+#endif
+        ThemeManager.Attach(Program.EarlySettings);
 #if DEBUG
         // LAZULI_SHOT_DEFAULTS=1: captura com o tema e a imagem padrão (como numa instalação nova)
         if (Environment.GetEnvironmentVariable("LAZULI_SHOT_DEFAULTS") == "1") ThemeManager.Attach(new AppSettings());
@@ -55,7 +96,7 @@ public partial class App : Application
                 wT.Opened += async (_, _) =>
                 {
                     try { await EditTest.RunAsync(wT); }
-                    catch (Exception ex) { Console.WriteLine("ERRO NO TESTE DO EDITOR: " + ex); }
+                    catch (Exception ex) { Environment.ExitCode = 1; Console.WriteLine("ERRO NO TESTE DO EDITOR: " + ex); }
                     Dispatcher.UIThread.Post(() => desktop.Shutdown());
                 };
                 base.OnFrameworkInitializationCompleted();
@@ -66,6 +107,7 @@ public partial class App : Application
             var shot = Environment.GetEnvironmentVariable("LAZULI_SHOT");
             // no modo captura usa configurações padrão e não toca nos arquivos do usuário
             var settings = string.IsNullOrEmpty(shot) ? Program.EarlySettings : new AppSettings { RestoreTabs = false };
+            if (!string.IsNullOrEmpty(shot) && Environment.GetEnvironmentVariable("LAZULI_SHOT_DETAILED") == "1") settings.SimpleLayout = false;
             // LAZULI_SHOT_GEOM=1: simula uma janela salva (820x520 na posição 100,100) para testar a restauração
             if (!string.IsNullOrEmpty(shot) && Environment.GetEnvironmentVariable("LAZULI_SHOT_LITE") == "1")
                 settings.PerformanceMode = "Lite";
@@ -81,7 +123,9 @@ public partial class App : Application
             if (!string.IsNullOrEmpty(shot)) library = new MockScriptLibrary();
 #endif
             // Backend: escolhido uma vez, aqui, pelas configurações (BackendId) e pelo que existe em backends\. Qualquer falha cai na demonstração.
-            var requestedBackend = settings.BackendId;
+            var requestedBackend = settings.BackendId == BackendInfo.DemoId ? null : settings.BackendId; // "demo" antigo vale como Auto (o modo demonstração só aparece se nada carregar)
+            var recoveryRequired = File.Exists(Path.Combine(AppInfo.AppDir, FileDeployment.RecoveryMarker));
+            if (recoveryRequired) requestedBackend = BackendInfo.DemoId;
 #if DEBUG
             if (!string.IsNullOrEmpty(shot)) requestedBackend = BackendInfo.DemoId; // captura de tela: nunca carrega plugin
 #endif
@@ -93,6 +137,9 @@ public partial class App : Application
             {
                 var vm = new MainViewModel(library, session, settings) { Backend = backend.Info };
                 foreach (var w in backend.Warnings) vm.Log(LogLevel.Warning, w);
+                if (Installer.StartupWarning is { } installWarning) vm.Log(LogLevel.Error, installWarning);
+                if (Storage.LastError is { } storageError) vm.Log(LogLevel.Warning, "Local data needed recovery: " + storageError);
+                if (recoveryRequired) vm.Log(LogLevel.Error, "An installation needs recovery. Plugins are disabled; keep the .old backups and repair Lazuli before updating again.");
                 vm.StartTargetWatch();
                 vm.StartHome();
                 return vm;
@@ -208,15 +255,37 @@ public partial class App : Application
             desktop.Shutdown();
     }
 
+    private static Task<UpdateOutcome>? _updateWindowTask;
+
     private static Task<UpdateOutcome> RunUpdateWindowAsync(UpdateInfo info)
     {
-        var win = new UpdateWindow(UpdateSvc.Value, info);
+        if (_updateWindowTask is { IsCompleted: false }) return _updateWindowTask;
+        return _updateWindowTask = RunSingleUpdateWindowAsync(info);
+    }
+
+    private static async Task<UpdateOutcome> RunSingleUpdateWindowAsync(UpdateInfo info)
+    {
+        var desktop = Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime;
+        var main = desktop?.MainWindow as MainWindow;
+        if (main?.DataContext is MainViewModel vm)
+        {
+            if (!vm.FlushSettings()) return UpdateOutcome.Continue;
+            var preserved = vm.SaveSession();
+            if ((!vm.Settings.RestoreTabs || !preserved) && !await vm.ConfirmExitAsync()) return UpdateOutcome.Continue;
+        }
+        var wasEnabled = main?.IsEnabled ?? false;
+        if (main is not null) main.IsEnabled = false;
+        try
+        {
+            var win = new UpdateWindow(UpdateSvc.Value, info);
 #if DEBUG
-        // teste automatizado: aceita sozinho (só existe em build de desenvolvimento)
-        if (Environment.GetEnvironmentVariable("LAZULI_UPDATE_AUTO") == "1")
-            win.Opened += async (_, _) => await win.StartForTest();
+            // teste automatizado: aceita sozinho (só existe em build de desenvolvimento)
+            if (Environment.GetEnvironmentVariable("LAZULI_UPDATE_AUTO") == "1")
+                win.Opened += async (_, _) => await win.StartForTest();
 #endif
-        return win.RunAsync();
+            return await win.RunAsync();
+        }
+        finally { if (main is not null) main.IsEnabled = wasEnabled; }
     }
 
 #if DEBUG
@@ -304,7 +373,7 @@ public partial class App : Application
                 var size = new PixelSize((int)target.Bounds.Width, (int)target.Bounds.Height);
                 using var bmp = new RenderTargetBitmap(size);
                 bmp.Render(target);
-                bmp.Save(path);
+                bmp.Save(path, PngBitmapEncoderOptions.Default);
             });
             desktop.Shutdown();
         };

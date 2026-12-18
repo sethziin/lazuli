@@ -1,7 +1,9 @@
 <Window Background="{StaticResource ChromeSolid}" xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:chrome="using:Avalonia.Controls.Chrome"
+        xmlns:local="using:Lazuli.UI"
         x:Class="Lazuli.UI.UpdateWindow"
+        x:ClassModifier="internal"
         Title="Lazuli · Update" Icon="avares://Lazuli/Assets/lazuli.ico"
         Width="460" SizeToContent="Height" CanResize="False"
         WindowStartupLocation="CenterScreen"
@@ -28,9 +30,8 @@
       <Grid ColumnDefinitions="Auto,*">
         <Border Width="40" Height="40" CornerRadius="20" BorderBrush="{StaticResource LineStrong}" BorderThickness="1"
                 Background="{StaticResource Panel}" VerticalAlignment="Top">
-          <Path x:Name="HeroIcon" Data="{StaticResource IconDownload}" Stroke="{StaticResource Text}" StrokeThickness="1.7"
-                StrokeLineCap="Round" StrokeJoin="Round" Stretch="Uniform" Width="18" Height="18"
-                HorizontalAlignment="Center" VerticalAlignment="Center" />
+          <local:Ico x:Name="HeroIcon" Data="{StaticResource IconDownload}" Brush="{StaticResource Text}" Thickness="1.7"
+                     Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
         </Border>
         <StackPanel Grid.Column="1" Margin="14,0,0,0" Spacing="3" VerticalAlignment="Center">
           <TextBlock x:Name="TitleText" Classes="pagetitle" Text="New version available" />

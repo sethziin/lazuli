@@ -48,10 +48,14 @@ public partial class RecentGame : ObservableObject
 public partial class MainViewModel
 {
     /// <summary>Home é a tela inicial; alterna com o Editor pelos botões da barra lateral.</summary>
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(EditorActive)), NotifyPropertyChangedFor(nameof(EditorShown))] private bool _homeOpen = true;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(EditorActive)), NotifyPropertyChangedFor(nameof(EditorShown)), NotifyPropertyChangedFor(nameof(HomeVisible))] private bool _homeOpen = true;
+
+    /// <summary>Home na tela: aberta e sem as Configurações por cima (veja HubVisible).</summary>
+    public bool HomeVisible => HomeOpen && !SettingsOpen;
 
     /// <summary>Layout escolhido ao abrir o app (trocar nas configurações só vale ao reiniciar).</summary>
     public bool IsSimple { get; private set; }
+    public bool ShowActivityRail => !IsSimple && !SettingsOpen;
 
     /// <summary>true quando a tela à mostra é o editor (nenhuma Home por cima).</summary>
     public bool EditorActive => !HomeOpen && !HubOpen && !AutoExecOpen;
@@ -100,10 +104,13 @@ public partial class MainViewModel
         _homeReady = true;
         if (HomeOpen) _ = RefreshHome();
         // com o Início à mostra, atualiza sozinho a cada 15 s (nomes/ícones vêm do cache, só os logs são relidos)
-        var timer = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
-        timer.Tick += (_, _) => { if (HomeOpen) _ = RefreshHome(); };
-        timer.Start();
+        if (_homeTimer is not null) return;
+        _homeTimer = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
+        _homeTimer.Tick += (_, _) => { if (HomeOpen) _ = RefreshHome(); };
+        _homeTimer.Start();
     }
+
+    private Avalonia.Threading.DispatcherTimer? _homeTimer;
 
     partial void OnHomeOpenChanged(bool value)
     {
@@ -122,7 +129,8 @@ public partial class MainViewModel
             var joins = await Task.Run(() => RobloxRecent.ReadJoins());
             _homeLoadedAt = DateTime.UtcNow;
             // um por jogo, o mais recente de cada
-            var latest = joins.GroupBy(j => j.PlaceId).Select(g => g.First()).Take(7).ToList();
+            // pega alguns a mais: lugares diferentes do mesmo jogo (lobby e partida) têm o mesmo nome e são unidos depois que os nomes carregam
+            var latest = joins.GroupBy(j => j.PlaceId).Select(g => g.First()).Take(12).ToList();
 
             var games = new List<RecentGame>();
             foreach (var j in latest)
@@ -138,6 +146,17 @@ public partial class MainViewModel
             OnPropertyChanged(nameof(HasRecentGames));
 
             foreach (var g in games) await LoadGameInfo(g);
+
+            // o mesmo jogo pode ter vários lugares (lobby, partida): mostra uma vez só, o mais recente. Nome ainda não resolvido ("Place 123…") não se compara.
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (LastGame is { } lg && !lg.Name.StartsWith("Place ", StringComparison.Ordinal)) seen.Add(lg.Name);
+            var unique = RecentGames.Where(g => g.Name.StartsWith("Place ", StringComparison.Ordinal) || seen.Add(g.Name)).Take(6).ToList();
+            if (unique.Count != RecentGames.Count || !unique.SequenceEqual(RecentGames))
+            {
+                RecentGames.Clear();
+                foreach (var g in unique) RecentGames.Add(g);
+                OnPropertyChanged(nameof(HasRecentGames));
+            }
         }
         catch (Exception ex) { Log(LogLevel.Warning, $"Home: couldn't read recent games ({ex.Message})."); }
         finally { HomeLoading = false; }
@@ -157,7 +176,8 @@ public partial class MainViewModel
             if (info.IconPath is not null && g.Icon is null)
             {
                 var path = info.IconPath;
-                g.Icon = await Task.Run(() => new Bitmap(path));
+                var bitmap = await Task.Run(() => { using var stream = File.OpenRead(path); return ImageLoader.Decode(stream, 256); });
+                var previous = g.Icon; g.Icon = bitmap; previous?.Dispose();
             }
         }
         catch { /* sem rede ou resposta inesperada: fica com o placeId */ }

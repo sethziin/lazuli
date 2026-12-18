@@ -5,7 +5,10 @@ COMO USAR
 1. Abra o Lazuli.exe (pode estar em Downloads, Área de Trabalho, onde for).
    Na primeira vez ele se instala sozinho em  %LOCALAPPDATA%\Programs\Lazuli  e cria um atalho no Menu Iniciar.
    Depois disso você pode apagar o arquivo baixado e abrir o Lazuli pelo Menu Iniciar.
-2. Na primeira vez que clicar em Attach, ele baixa os arquivos do Solara (precisa de internet).
+2. Escolha o backend em Configurações > Backend (o padrão é o Solara). Trocar pede para reiniciar o Lazuli.
+   - Solara: na primeira vez que clicar em Attach, baixa os arquivos do Solara (precisa de internet).
+   - Madium: precisa do app do Madium instalado, que prepara o Roblox patchado. Se o Roblox aberto não for o patchado, o Lazuli avisa e oferece abrir o certo.
+   - Xeno: baixe o pacote oficial em xeno.now (o Lazuli não o inclui); ele acha o .zip em Downloads, Desktop ou Documents. Exige administrador.
 3. Abra o Roblox e entre num jogo. Clique em Attach, escreva o script e clique em Execute.
 
 ONDE FICAM AS COISAS

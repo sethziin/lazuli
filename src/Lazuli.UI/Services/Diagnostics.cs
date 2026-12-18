@@ -7,10 +7,41 @@ namespace Lazuli.UI.Services;
 /// <summary>Registro de erros inesperados em %LOCALAPPDATA%\Lazuli\logs\error.log (para pedir o arquivo a quem teve problema).</summary>
 public static class CrashLog
 {
-    private static readonly string Dir = Storage.LogDir;
+    private static string Dir => Storage.LogDir;
     private static readonly object Lock = new();
 
     public static string FilePath => Path.Combine(Dir, "error.log");
+    public static string AttachTracePath => Path.Combine(Dir, "attach.log");
+
+    /// <summary>Persists attach stage markers so a native crash still leaves the last known step behind.</summary>
+    public static void AttachEvent(string stage, string detail = "")
+    {
+        try
+        {
+            lock (Lock)
+            {
+                Directory.CreateDirectory(Dir);
+                if (File.Exists(AttachTracePath) && new FileInfo(AttachTracePath).Length > 256 * 1024)
+                    File.Move(AttachTracePath, AttachTracePath + ".old", true);
+                File.AppendAllText(AttachTracePath,
+                    $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] v{AppInfo.VersionText} ({AppInfo.Channel}) pid={Environment.ProcessId} {stage} {detail}\r\n");
+            }
+        }
+        catch { /* diagnostic logging must never interfere with attach */ }
+    }
+
+    public static string ReadAttachReport()
+    {
+        try
+        {
+            if (!File.Exists(AttachTracePath)) return "No attach trace is available.";
+            return string.Join(Environment.NewLine, File.ReadLines(AttachTracePath).TakeLast(200));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return "Couldn't read the attach trace: " + ex.Message;
+        }
+    }
 
     public static void Write(string where, Exception? ex)
     {
@@ -58,7 +89,8 @@ public static class SingleInstance
         // modos de teste (captura de tela, autoteste) rodam ao lado do app aberto
         if (Environment.GetEnvironmentVariable("LAZULI_SHOT") is { Length: > 0 }
             || Environment.GetEnvironmentVariable("LAZULI_SELFTEST") is { Length: > 0 }
-            || Environment.GetEnvironmentVariable("LAZULI_EDITTEST") == "1") return true;
+            || Environment.GetEnvironmentVariable("LAZULI_EDITTEST") == "1"
+            || Environment.GetEnvironmentVariable("LAZULI_PREVIEW") == "1") return true;
         try
         {
             // aberto por uma atualização: o processo antigo ainda pode estar saindo, então espera até 20 s em vez de desistir
@@ -71,7 +103,12 @@ public static class SingleInstance
             BringOtherToFront();
             return false;
         }
-        catch { return true; } // sem mutex, melhor abrir do que travar o app
+        catch (Exception ex)
+        {
+            CrashLog.Write("single instance", ex);
+            Prerequisites.ShowStartupFailure("Lazuli couldn't acquire its application lock. Close other Lazuli windows and try again.\n\n" + ex.Message);
+            return false;
+        }
     }
 
     private static void BringOtherToFront()

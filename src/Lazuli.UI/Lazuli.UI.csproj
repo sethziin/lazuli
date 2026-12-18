@@ -17,9 +17,10 @@
     <Copyright>Copyright (c) 2026 Lazuli contributors</Copyright>
     <NeutralLanguage>en</NeutralLanguage>
     <!-- versão do app: o script de publicação passa -p:Version=x.y.z; é ela que o atualizador compara -->
-    <Version>0.1.0</Version>
+    <Version>1.2.8</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <RootNamespace>Lazuli.UI</RootNamespace>
+    <EmbeddedBackendRoot Condition="'$(EmbeddedBackendRoot)' == ''">$(MSBuildThisFileDirectory)Embedded</EmbeddedBackendRoot>
     <InvariantGlobalization>true</InvariantGlobalization>
     <!-- Menos custo de runtime: sem PGO dinâmico, GC sem thread de fundo, sem EventSource (telemetria interna) -->
     <TieredPGO>false</TieredPGO>
@@ -51,6 +52,12 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Lazuli.Contracts\Lazuli.Contracts.csproj" />
+    <ProjectReference Include="..\Lazuli.Diagnostics\Lazuli.Diagnostics.csproj" />
+    <ProjectReference Include="..\..\vendor\AvaloniaEdit\src\AvaloniaEdit\AvaloniaEdit.csproj" />
+    <ProjectReference Include="..\..\vendor\AvaloniaEdit\src\AvaloniaEdit.TextMate\AvaloniaEdit.TextMate.csproj" />
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
+      <_Parameter1>Lazuli.RegressionTests</_Parameter1>
+    </AssemblyAttribute>
   </ItemGroup>
 
   <!-- só Debug: o backend de teste que o autoteste (LAZULI_SELFTEST) carrega de verdade; vai para test-fixtures\ (nunca para backends\) -->
@@ -63,6 +70,13 @@
     </ItemGroup>
     <Copy SourceFiles="@(_FixtureFile)" DestinationFiles="@(_FixtureFile->'$(OutDir)test-fixtures\fixture\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
   </Target>
+
+  <!-- -p:Backend=all: build de lançamento com todos os backends (embutidos no exe por EmbedBackends). Sem referência de projeto: os plugins são compilados à parte e embutidos.
+       CET desligado porque o código protegido da SolaraV3.dll é incompatível com ele (veja abaixo); vale para o app inteiro. -->
+  <PropertyGroup Condition="'$(Backend)' == 'all'">
+    <DefineConstants>$(DefineConstants);BACKEND_ALL</DefineConstants>
+    <CetCompat>false</CetCompat>
+  </PropertyGroup>
 
   <!--
     dotnet build/publish -p:Backend=solara = canal "solara": o app sai com o plugin Solara em backends\solara\
@@ -92,20 +106,63 @@
     <Copy SourceFiles="@(_SolaraPubFile)" DestinationFiles="@(_SolaraPubFile->'$(PublishDir)backends\solara\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
   </Target>
 
+  <!-- dotnet build/publish -p:Backend=xeno = canal "xeno": plugin Xeno em backends\xeno\ (Xeno.dll oficial v1.3.65, hash conferido em runtime). Precisa de administrador. -->
+  <PropertyGroup Condition="'$(Backend)' == 'xeno'">
+    <DefineConstants>$(DefineConstants);BACKEND_XENO</DefineConstants>
+    <_XenoOutDir>$(MSBuildThisFileDirectory)..\..\backends\Lazuli.Backend.Xeno\bin\$(Configuration)\net10.0\</_XenoOutDir>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(Backend)' == 'xeno'">
+    <ProjectReference Include="$(MSBuildThisFileDirectory)..\..\backends\Lazuli.Backend.Xeno\Lazuli.Backend.Xeno.csproj" ReferenceOutputAssembly="false" Private="false" />
+  </ItemGroup>
+  <Target Name="BundleXenoBackend" AfterTargets="Build" Condition="'$(Backend)' == 'xeno'">
+    <ItemGroup>
+      <_XenoFile Include="$(_XenoOutDir)**\*" Exclude="$(_XenoOutDir)**\*.pdb;$(_XenoOutDir)Lazuli.Contracts.*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_XenoFile)" DestinationFiles="@(_XenoFile->'$(OutDir)backends\xeno\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="BundleXenoBackendPublish" AfterTargets="Publish" Condition="'$(Backend)' == 'xeno'">
+    <ItemGroup>
+      <_XenoPubFile Include="$(_XenoOutDir)**\*" Exclude="$(_XenoOutDir)**\*.pdb;$(_XenoOutDir)Lazuli.Contracts.*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_XenoPubFile)" DestinationFiles="@(_XenoPubFile->'$(PublishDir)backends\xeno\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+
+  <!-- dotnet build/publish -p:Backend=madium = canal "madium": plugin Madium em backends\madium\ (o app é o servidor do pipe; precisa de um Roblox já patchado). Sem administrador. -->
+  <PropertyGroup Condition="'$(Backend)' == 'madium'">
+    <DefineConstants>$(DefineConstants);BACKEND_MADIUM</DefineConstants>
+    <_MadiumOutDir>$(MSBuildThisFileDirectory)..\..\backends\Lazuli.Backend.Madium\bin\$(Configuration)\net10.0\</_MadiumOutDir>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(Backend)' == 'madium'">
+    <ProjectReference Include="$(MSBuildThisFileDirectory)..\..\backends\Lazuli.Backend.Madium\Lazuli.Backend.Madium.csproj" ReferenceOutputAssembly="false" Private="false" />
+  </ItemGroup>
+  <Target Name="BundleMadiumBackend" AfterTargets="Build" Condition="'$(Backend)' == 'madium'">
+    <ItemGroup>
+      <_MadiumFile Include="$(_MadiumOutDir)**\*" Exclude="$(_MadiumOutDir)**\*.pdb;$(_MadiumOutDir)Lazuli.Contracts.*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_MadiumFile)" DestinationFiles="@(_MadiumFile->'$(OutDir)backends\madium\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="BundleMadiumBackendPublish" AfterTargets="Publish" Condition="'$(Backend)' == 'madium'">
+    <ItemGroup>
+      <_MadiumPubFile Include="$(_MadiumOutDir)**\*" Exclude="$(_MadiumOutDir)**\*.pdb;$(_MadiumOutDir)Lazuli.Contracts.*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_MadiumPubFile)" DestinationFiles="@(_MadiumPubFile->'$(PublishDir)backends\madium\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+
   <!-- Fontes embutidas no exe (licença OFL junto em Assets/Fonts) -->
   <ItemGroup>
     <AvaloniaResource Include="Assets\Fonts\*.ttf" />
     <AvaloniaResource Include="Assets\lazuli.ico;Assets\lazuli.png;Assets\default-background.jpg" />
     <!-- build de lançamento (-p:EmbedSolara=true): o plugin vai DENTRO do exe e é extraído na instalação (veja Services\Installer.cs) -->
-    <EmbeddedResource Include="Embedded\solara\*" Condition="'$(EmbedSolara)' == 'true'" LogicalName="plugin/solara/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="$(EmbeddedBackendRoot)\solara\*" Condition="'$(EmbedSolara)' == 'true' Or '$(EmbedBackends)' == 'true'" LogicalName="plugin/solara/%(Filename)%(Extension)" />
+    <!-- exe único com todos os backends (-p:Backend=all -p:EmbedBackends=true): Xeno e Madium são só código nosso (sem arquivos de terceiros) -->
+    <EmbeddedResource Include="$(EmbeddedBackendRoot)\xeno\*" Condition="'$(EmbedBackends)' == 'true'" LogicalName="plugin/xeno/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="$(EmbeddedBackendRoot)\madium\*" Condition="'$(EmbedBackends)' == 'true'" LogicalName="plugin/madium/%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="12.1.6" />
-    <PackageReference Include="Avalonia.AvaloniaEdit" Version="12.0.0" />
     <PackageReference Include="Avalonia.Desktop" Version="12.1.6" />
     <PackageReference Include="Avalonia.Themes.Simple" Version="12.1.6" />
-    <PackageReference Include="AvaloniaEdit.TextMate" Version="12.0.0" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
   </ItemGroup>
 

@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Runtime.Loader;
 using System.Security.Cryptography;
 using Lazuli.Contracts;
+using Lazuli.UI.Services;
 
 namespace Lazuli.UI.Backends;
 
@@ -41,7 +42,16 @@ public static class BackendCatalog
         if (!Directory.Exists(root)) return BackendDiscovery.Empty;
         var found = new List<BackendEntry>();
         var problems = new List<BackendProblem>();
-        var dirs = Directory.GetDirectories(root).OrderBy(d => d, StringComparer.OrdinalIgnoreCase);
+        string[] dirs;
+        try
+        {
+            SafePaths.EnsureNoLinks(root, root);
+            dirs = Directory.GetDirectories(root).OrderBy(d => d, StringComparer.OrdinalIgnoreCase).ToArray();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return new BackendDiscovery([], [new(root, $"Couldn't read the backend folder: {ex.Message}")]);
+        }
         foreach (var dir in dirs)
         {
             var name = Path.GetFileName(dir);
@@ -49,6 +59,8 @@ public static class BackendCatalog
             if (!File.Exists(file)) { problems.Add(new(dir, $"Folder \"{name}\" ignored: it has no {BackendManifest.FileName}.")); continue; }
             try
             {
+                SafePaths.EnsureNoLinks(file, root);
+                if (new FileInfo(file).Length > 64 * 1024) throw new FormatException("Backend manifest exceeds 64 KiB.");
                 var m = BackendManifest.Parse(File.ReadAllText(file));
                 if (m.ContractVersion != ContractInfo.Version)
                 {
@@ -74,6 +86,8 @@ public static class BackendCatalog
     public static void VerifyIntegrity(BackendEntry entry)
     {
         var dir = Path.GetFullPath(entry.Directory);
+        try { SafePaths.EnsureNoLinks(dir, Path.GetDirectoryName(dir)!); }
+        catch (IOException ex) { throw new BackendLoadException(ex.Message, ex); }
         var prefix = dir.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
         var listed = new HashSet<string>(entry.Manifest.Files.Keys, StringComparer.OrdinalIgnoreCase);
 
@@ -82,7 +96,8 @@ public static class BackendCatalog
             var full = Path.GetFullPath(Path.Combine(dir, rel));
             if (!full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) throw new BackendLoadException($"Path outside the backend folder: {rel}");
             if (!File.Exists(full)) throw new BackendLoadException($"Missing file: {rel}");
-            if (File.GetAttributes(full).HasFlag(FileAttributes.ReparsePoint)) throw new BackendLoadException($"Symbolic links aren't accepted: {rel}");
+            try { SafePaths.EnsureNoLinks(full, dir); }
+            catch (IOException ex) { throw new BackendLoadException(ex.Message, ex); }
             string actual;
             try
             {
@@ -95,7 +110,7 @@ public static class BackendCatalog
         }
 
         // nenhum binário pode estar na pasta sem constar no manifesto (uma DLL nativa solta seria carregada sem conferência)
-        foreach (var f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
+        foreach (var f in SafePaths.FilesWithoutLinks(dir))
         {
             if (!BinaryExtensions.Contains(Path.GetExtension(f), StringComparer.OrdinalIgnoreCase)) continue;
             var rel = Path.GetRelativePath(dir, f).Replace('\\', '/');

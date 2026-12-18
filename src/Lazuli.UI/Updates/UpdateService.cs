@@ -3,27 +3,31 @@ using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Lazuli.UI.Services;
 
 namespace Lazuli.UI.Updates;
 
 /// <summary>
 /// Verifica, baixa, confere e instala atualizações.
 /// Segurança: o manifesto é assinado (ECDSA P-256) e traz o SHA-256 do pacote; nada é instalado sem as duas conferências.
-/// Instalação: renomeia os arquivos em uso para .old, coloca os novos e reinicia; se algo falhar, desfaz tudo.
+/// Instalação: prepara tudo antes da troca, restaura em caso de falha e preserva backups se a restauração falhar.
 /// </summary>
 public sealed class UpdateService : IDisposable
 {
-    private static readonly string StageRoot = Path.Combine(AppInfo.AppDir, ".update");
+    private static readonly SemaphoreSlim FileGate = new(1, 1);
+    private readonly string _stageRoot;
     private readonly HttpClient _http;
 
-    public UpdateService()
+    public UpdateService() : this(new HttpClient(new SocketsHttpHandler
     {
-        _http = new HttpClient(new SocketsHttpHandler
-        {
-            AllowAutoRedirect = true,
-            MaxAutomaticRedirections = 3,
-            ConnectTimeout = TimeSpan.FromSeconds(6),
-        }) { Timeout = TimeSpan.FromMinutes(10) };
+        AllowAutoRedirect = false,
+        ConnectTimeout = TimeSpan.FromSeconds(6),
+    }) { Timeout = TimeSpan.FromMinutes(10) }, AppInfo.AppDir) { }
+
+    internal UpdateService(HttpClient http, string appDir)
+    {
+        _http = http;
+        _stageRoot = Path.Combine(Path.GetFullPath(appDir), ".update");
         _http.DefaultRequestHeaders.UserAgent.ParseAdd($"Lazuli/{AppInfo.VersionText}");
         _http.DefaultRequestHeaders.CacheControl = new() { NoCache = true };
     }
@@ -41,10 +45,20 @@ public sealed class UpdateService : IDisposable
         {
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(TimeSpan.FromSeconds(8));
-            using var resp = await _http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cts.Token);
-            if (!resp.IsSuccessStatusCode) throw new UpdateException($"Update server returned{(int)resp.StatusCode}.");
+            using var resp = await GetAllowedAsync(uri, cts.Token);
+            if (!resp.IsSuccessStatusCode) throw new UpdateException($"Update server returned {(int)resp.StatusCode}.");
             if (resp.Content.Headers.ContentLength is > 64 * 1024) throw new UpdateException("Manifesto grande demais.");
-            json = await resp.Content.ReadAsStringAsync(cts.Token);
+            await using var stream = await resp.Content.ReadAsStreamAsync(cts.Token);
+            var buffer = new byte[64 * 1024 + 1];
+            var count = 0;
+            while (count < buffer.Length)
+            {
+                var read = await stream.ReadAsync(buffer.AsMemory(count), cts.Token);
+                if (read == 0) break;
+                count += read;
+            }
+            if (count > 64 * 1024) throw new UpdateException("Manifesto grande demais.");
+            json = Encoding.UTF8.GetString(buffer, 0, count).TrimStart('\uFEFF');
         }
         catch (UpdateException) { throw; }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new UpdateException("Update check timed out."); }
@@ -56,6 +70,7 @@ public sealed class UpdateService : IDisposable
     /// <summary>Confere assinatura, canal e versão. Devolve null se não há nada novo para este canal.</summary>
     public static UpdateInfo? Parse(string manifestJson, Uri manifestUri)
     {
+        if (Encoding.UTF8.GetByteCount(manifestJson) > 64 * 1024) throw new UpdateException("Manifesto grande demais.");
         try
         {
             using var env = JsonDocument.Parse(manifestJson);
@@ -100,7 +115,7 @@ public sealed class UpdateService : IDisposable
             return new UpdateInfo(ver, mandatory, notes, pkgUri, sha, size, released, parts);
         }
         catch (UpdateException) { throw; }
-        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or FormatException or InvalidOperationException or CryptographicException)
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or FormatException or InvalidOperationException or CryptographicException or OverflowException or ArgumentException)
         {
             throw new UpdateException("Invalid update manifest.", ex);
         }
@@ -111,13 +126,24 @@ public sealed class UpdateService : IDisposable
     /// <summary>Baixa para a pasta .update, conferindo tamanho e SHA-256 enquanto grava. Devolve o caminho do zip.</summary>
     public async Task<string> DownloadAsync(UpdateInfo info, IProgress<(long Done, long Total)> progress, CancellationToken ct)
     {
-        Directory.CreateDirectory(StageRoot);
-        var final = Path.Combine(StageRoot, $"Lazuli-{AppInfo.Channel}-{info.VersionText}.zip");
+        await FileGate.WaitAsync(ct);
+        try { return await DownloadCoreAsync(info, progress, ct); }
+        finally { FileGate.Release(); }
+    }
+
+    private async Task<string> DownloadCoreAsync(UpdateInfo info, IProgress<(long Done, long Total)> progress, CancellationToken ct)
+    {
+        if (info.Size <= 0 || info.Size > 1L << 30 || info.Parts is < 1 or > 40 || !UpdateConfig.IsAllowed(info.PackageUri))
+            throw new UpdateException("Invalid download parameters.");
+        SafePaths.EnsureNoLinks(_stageRoot, Path.GetDirectoryName(_stageRoot)!);
+        DiskSpace.EnsureAvailable(_stageRoot, info.Size + 8 * 1024 * 1024);
+        Directory.CreateDirectory(_stageRoot);
+        // An operation owns its own ZIP, including the interval between download and installation.
+        var final = Path.Combine(_stageRoot, $"Lazuli-{AppInfo.Channel}-{info.VersionText}-{Guid.NewGuid():N}.zip");
         var part = final + ".part";
         TryDelete(final); TryDelete(part);
         try
         {
-            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             long done = 0;
             var last = Stopwatch.StartNew();
             await using (var dst = new FileStream(part, FileMode.Create, FileAccess.ReadWrite, FileShare.None, 81920, useAsync: true))
@@ -125,7 +151,9 @@ public sealed class UpdateService : IDisposable
                 for (var i = 1; i <= info.Parts; i++)
                 {
                     // pacote em partes: <pkg>.001, .002… ; pacote simples: o próprio endereço
-                    var uri = info.Parts == 1 ? info.PackageUri : new Uri(info.PackageUri.AbsoluteUri + $".{i:000}");
+                    var builder = new UriBuilder(info.PackageUri);
+                    if (info.Parts > 1) builder.Path += $".{i:000}";
+                    var uri = builder.Uri;
                     // cada parte tenta até 3 vezes (queda de rede no meio não derruba a atualização inteira)
                     for (var attempt = 1; ; attempt++)
                     {
@@ -133,25 +161,27 @@ public sealed class UpdateService : IDisposable
                         var startPos = dst.Position;
                         try
                         {
-                            using var resp = await _http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, ct);
+                            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                            timeout.CancelAfter(TimeSpan.FromMinutes(10));
+                            var token = timeout.Token;
+                            using var resp = await GetAllowedAsync(uri, token);
                             if (!resp.IsSuccessStatusCode) throw new UpdateException($"Download failed ({(int)resp.StatusCode}).");
-                            var partHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-                            await using var src = await resp.Content.ReadAsStreamAsync(ct);
+                            if (resp.Content.Headers.ContentLength is { } length && length > info.Size - done)
+                                throw new UpdateException("The downloaded file is larger than expected.");
+                            await using var src = await resp.Content.ReadAsStreamAsync(token);
                             var buf = new byte[81920];
                             int n;
-                            while ((n = await src.ReadAsync(buf, ct)) > 0)
+                            while ((n = await src.ReadAsync(buf, token)) > 0)
                             {
                                 done += n;
                                 if (done > info.Size) throw new UpdateException("The downloaded file is larger than expected.");
-                                partHash.AppendData(buf, 0, n);
-                                await dst.WriteAsync(buf.AsMemory(0, n), ct);
+                                await dst.WriteAsync(buf.AsMemory(0, n), token);
                                 if (last.ElapsedMilliseconds >= 80) { progress.Report((done, info.Size)); last.Restart(); }
                             }
-                            hash.AppendData(await ReadBackAsync(dst, startPos, done - startDone, ct)); // soma do total só com o que ficou gravado
                             break;
                         }
                         catch (Exception ex) when (attempt < 3 && !ct.IsCancellationRequested
-                                                   && (ex is HttpRequestException or IOException or TaskCanceledException || ex is UpdateException { Message: var m } && m.StartsWith("Download failed (5")))
+                                                   && (ex is HttpRequestException or IOException or OperationCanceledException || ex is UpdateException { Message: var m } && m.StartsWith("Download failed (5")))
                         {
                             // volta ao começo desta parte e tenta de novo
                             done = startDone;
@@ -163,25 +193,32 @@ public sealed class UpdateService : IDisposable
             }
             progress.Report((done, info.Size));
             if (done != info.Size) throw new UpdateException("Download incomplete.");
-            if (!Convert.ToHexString(hash.GetHashAndReset()).Equals(info.Sha256, StringComparison.OrdinalIgnoreCase))
+            byte[] digest;
+            await using (var downloaded = File.OpenRead(part)) digest = await SHA256.HashDataAsync(downloaded, ct);
+            if (!Convert.ToHexString(digest).Equals(info.Sha256, StringComparison.OrdinalIgnoreCase))
                 throw new UpdateException("Downloaded file is corrupted (hash mismatch). Nothing was installed.");
             File.Move(part, final, true);
             return final;
         }
         catch (HttpRequestException ex) { TryDelete(part); throw new UpdateException("Connection lost during download.", ex); }
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested) { TryDelete(part); throw new UpdateException("Update download timed out.", ex); }
         catch (IOException ex) when (ex is not FileNotFoundException) { TryDelete(part); throw new UpdateException("Couldn't save the download (disk full or no permission).", ex); }
         catch { TryDelete(part); throw; }
     }
 
-    /// <summary>Lê de volta o trecho recém-gravado (para o hash do total: assim uma parte repetida nunca entra duas vezes).</summary>
-    private static async Task<byte[]> ReadBackAsync(FileStream fs, long from, long count, CancellationToken ct)
+    // Redirects are checked before following them, including protocol downgrades.
+    private async Task<HttpResponseMessage> GetAllowedAsync(Uri uri, CancellationToken ct)
     {
-        var end = fs.Position;
-        var data = new byte[count];
-        fs.Position = from;
-        await fs.ReadExactlyAsync(data, ct);
-        fs.Position = end;
-        return data;
+        for (var hop = 0; ; hop++)
+        {
+            if (!UpdateConfig.IsAllowed(uri)) throw new UpdateException("The update address must be HTTPS.");
+            var response = await _http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, ct);
+            if ((int)response.StatusCode is not (301 or 302 or 303 or 307 or 308)) return response;
+            var location = response.Headers.Location;
+            response.Dispose();
+            if (hop >= 3 || location is null) throw new UpdateException("Invalid update redirect.");
+            uri = new Uri(uri, location);
+        }
     }
     // ---------- instalar ----------
 
@@ -200,73 +237,74 @@ public sealed class UpdateService : IDisposable
 
     /// <summary>
     /// Extrai o zip para uma pasta de preparo (mesmo disco) e troca os arquivos. Os que estão em uso (o próprio exe, DLLs
-    /// carregadas) são renomeados para .old, o que o Windows permite. Qualquer falha desfaz tudo.
+    /// carregadas) são renomeados para .old. Falhas de restauração são informadas, preservando os backups.
     /// </summary>
-    public static void Install(string zipPath)
+    public static void Install(string zipPath) => Install(zipPath, AppInfo.AppDir, Path.GetFileName(AppInfo.ExePath));
+
+    internal static void Install(string zipPath, string appDir, string executable)
     {
-        var appDir = AppInfo.AppDir;
-        var stage = Path.Combine(StageRoot, "stage");
+        FileGate.Wait();
+        var stage = Path.Combine(appDir, ".update", "stage-" + Guid.NewGuid().ToString("N"));
         try
         {
-            if (Directory.Exists(stage)) Directory.Delete(stage, true);
+            SafePaths.EnsureNoLinks(stage, appDir);
             Directory.CreateDirectory(stage);
-
             using (var zip = ZipFile.OpenRead(zipPath))
             {
+                if (zip.Entries.Count > 10000) throw new UpdateException("Too many files in the update package.");
+                var needed = zip.Entries.Sum(e => e.Length);
+                if (needed < 0 || needed > 2L * 1024 * 1024 * 1024) throw new UpdateException("Expanded update package is too large.");
+                DiskSpace.EnsureAvailable(stage, needed + 8 * 1024 * 1024);
                 var stageFull = Path.GetFullPath(stage) + Path.DirectorySeparatorChar;
-                foreach (var e in zip.Entries)
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                long expanded = 0;
+                foreach (var entry in zip.Entries)
                 {
-                    if (e.FullName.EndsWith('/') || e.Name.Length == 0) continue;
-                    var dest = Path.GetFullPath(Path.Combine(stage, e.FullName));
-                    if (!dest.StartsWith(stageFull, StringComparison.OrdinalIgnoreCase)) throw new UpdateException("Package contains an invalid path.");
+                    if (entry.FullName.EndsWith('/') || entry.Name.Length == 0) continue;
+                    var components = entry.FullName.Replace('\\', '/').Split('/');
+                    if (components.Any(c => string.IsNullOrWhiteSpace(c) || c is "." or ".." || c.Contains(':') || c.EndsWith('.') || c.EndsWith(' '))
+                        || components[0].StartsWith(".update", StringComparison.OrdinalIgnoreCase)
+                        || components[0].Equals(".deployment.lock", StringComparison.OrdinalIgnoreCase)
+                        || components[0].Equals(".installer.lock", StringComparison.OrdinalIgnoreCase)
+                        || components[^1].EndsWith(".old", StringComparison.OrdinalIgnoreCase))
+                        throw new UpdateException("Package contains an invalid path.");
+                    var dest = Path.GetFullPath(Path.Combine(stage, entry.FullName));
+                    if (!dest.StartsWith(stageFull, StringComparison.OrdinalIgnoreCase) || !seen.Add(dest))
+                        throw new UpdateException("Package contains an invalid or duplicate path.");
+                    expanded += entry.Length;
+                    if (entry.Length < 0 || expanded > 2L * 1024 * 1024 * 1024)
+                        throw new UpdateException("Expanded update package is too large.");
                     Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-                    e.ExtractToFile(dest, true);
-                }
-            }
-            if (!File.Exists(Path.Combine(stage, Path.GetFileName(AppInfo.ExePath))))
-                throw new UpdateException("The package doesn't contain the app executable.");
-
-            var swapped = new List<(string Target, string? Backup)>();
-            try
-            {
-                foreach (var file in Directory.EnumerateFiles(stage, "*", SearchOption.AllDirectories))
-                {
-                    var target = Path.Combine(appDir, Path.GetRelativePath(stage, file));
-                    Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                    string? backup = null;
-                    if (File.Exists(target))
+                    using var input = entry.Open();
+                    using var output = new FileStream(dest, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                    var buffer = new byte[81920]; long written = 0; int read;
+                    while ((read = input.Read(buffer)) > 0)
                     {
-                        backup = target + ".old";
-                        if (File.Exists(backup) && !TryDelete(backup)) backup = $"{target}.{Guid.NewGuid():N}.old";
-                        File.Move(target, backup);
+                        written += read;
+                        if (written > entry.Length) throw new UpdateException("Expanded file exceeds its declared size.");
+                        output.Write(buffer, 0, read);
                     }
-                    swapped.Add((target, backup));
-                    File.Move(file, target);
+                    if (written != entry.Length) throw new UpdateException("Incomplete file in the update package.");
                 }
             }
-            catch
+            var backendRoot = Path.Combine(stage, "backends");
+            if (Directory.Exists(backendRoot))
             {
-                for (var i = swapped.Count - 1; i >= 0; i--) // desfaz na ordem inversa
-                {
-                    var (t, b) = swapped[i];
-                    try
-                    {
-                        if (b is null) TryDelete(t);
-                        else { TryDelete(t); File.Move(b, t, true); }
-                    }
-                    catch { /* melhor esforço: o que não voltar fica como .old */ }
-                }
-                throw;
+                var discovery = Backends.BackendCatalog.Discover(backendRoot);
+                if (discovery.Problems.Count > 0) throw new UpdateException("The update contains invalid plugin manifests.");
+                foreach (var entry in discovery.Backends) Backends.BackendCatalog.VerifyIntegrity(entry);
             }
+            FileDeployment.Apply(stage, appDir, executable);
         }
         catch (UpdateException) { throw; }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
         {
-            throw new UpdateException("Couldn't install: a file is in use or not writable.", ex);
+            throw new UpdateException("Couldn't install: the package is invalid, a file is in use or the folder isn't writable.", ex);
         }
         finally
         {
-            try { if (Directory.Exists(stage)) Directory.Delete(stage, true); } catch { /* limpeza na próxima abertura */ }
+            try { if (Directory.Exists(stage)) Directory.Delete(stage, true); } catch { }
+            FileGate.Release();
         }
     }
 
@@ -302,22 +340,42 @@ public sealed class UpdateService : IDisposable
         try { using var p = Process.GetProcessById(pid); p.WaitForExit(15000); } catch { /* já saiu */ }
     }
 
-    /// <summary>Apaga os .old e a pasta de preparo deixados pela atualização anterior, em segundo plano.</summary>
-    public static void CleanupLeftovers() => _ = Task.Run(async () =>
+    /// <summary>Removes a snapshot of old backups; never touches download or staging directories.</summary>
+    public static void CleanupLeftovers() => _ = Task.Run(() => CleanupLeftoversAsync(AppInfo.AppDir));
+
+    internal static async Task CleanupLeftoversAsync(string appDir)
     {
-        // o exe antigo pode ficar preso por alguns segundos (processo saindo, antivírus): tenta de novo algumas vezes
-        for (var attempt = 0; attempt < 8; attempt++)
+        string[] backups;
+        await FileGate.WaitAsync();
+        try
         {
+            if (File.Exists(Path.Combine(appDir, FileDeployment.RecoveryMarker))) return;
+            backups = SafePaths.FilesWithoutLinks(appDir).Where(IsUpdateBackup)
+                .Where(f => !Path.GetRelativePath(appDir, f).StartsWith(".update" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)).ToArray();
+        }
+        catch { return; }
+        finally { FileGate.Release(); }
+        for (var attempt = 0; attempt < 8 && backups.Length > 0; attempt++)
+        {
+            await FileGate.WaitAsync();
             try
             {
-                var left = Directory.EnumerateFiles(AppInfo.AppDir, "*.old", SearchOption.AllDirectories).Where(f => !TryDelete(f)).Any();
-                if (Directory.Exists(StageRoot)) Directory.Delete(StageRoot, true);
-                if (!left) return;
+                if (File.Exists(Path.Combine(appDir, FileDeployment.RecoveryMarker))) return;
+                backups = backups.Where(f => !TryDelete(f)).ToArray();
             }
-            catch { /* tenta de novo */ }
-            await Task.Delay(2000);
+            finally { FileGate.Release(); }
+            if (backups.Length > 0) await Task.Delay(2000);
         }
-    });
+    }
+
+    internal static bool IsUpdateBackup(string file)
+    {
+        var name = Path.GetFileName(file);
+        if (name.Equals("Lazuli.exe.old", StringComparison.OrdinalIgnoreCase)) return true;
+        if (!name.EndsWith(".old", StringComparison.OrdinalIgnoreCase)) return false;
+        var prefix = name[..^4]; var dot = prefix.LastIndexOf('.');
+        return dot >= 0 && Guid.TryParseExact(prefix[(dot + 1)..], "N", out _);
+    }
 
     private static bool TryDelete(string path)
     {

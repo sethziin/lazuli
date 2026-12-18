@@ -36,6 +36,8 @@ public static class Converters
     });
 }
 
+public sealed record CodeCompletionSuggestion(string Label, string InsertText, string Detail);
+
 public partial class MainWindow : Window
 {
 
@@ -47,6 +49,10 @@ public partial class MainWindow : Window
     private TextMate.Installation? _textMate;
     private SearchPanel? _search;
     private LuaEditorBehavior? _lua;
+    private readonly DispatcherTimer _editorAnalysisTimer;
+    private readonly DispatcherTimer _editorContentSyncTimer;
+    private CancellationTokenSource? _editorAnalysisCancellation;
+    private ScriptTab? _loadedTab;
     private bool _syncing;
     private MainViewModel? _vm;
 
@@ -54,13 +60,62 @@ public partial class MainWindow : Window
     private Size _normalSize;
     private PixelPoint _normalPos;
     private bool _windowRestored;
+    private bool _closeApproved;
+    private bool _closingPending;
+    private bool _completionOpen;
+    private int _completionStart;
+    private int _completionLength;
+    private static readonly CodeCompletionSuggestion[] CompletionCatalog =
+    [
+        new("and", "and", "Keyword"), new("assert", "assert", "Lua function"), new("break", "break", "Keyword"),
+        new("buffer", "buffer", "Luau library"), new("CFrame", "CFrame", "Roblox datatype"), new("Color3", "Color3", "Roblox datatype"),
+        new("ColorSequence", "ColorSequence", "Roblox datatype"), new("continue", "continue", "Luau keyword"), new("coroutine", "coroutine", "Lua library"),
+        new("debug", "debug", "Luau library"), new("Debris", "Debris", "Roblox service"), new("do", "do", "Keyword"),
+        new("else", "else", "Keyword"), new("elseif", "elseif", "Keyword"), new("end", "end", "Keyword"),
+        new("Enum", "Enum", "Roblox datatype"), new("error", "error", "Lua function"), new("export", "export", "Luau keyword"),
+        new("false", "false", "Keyword"), new("for", "for", "Keyword"), new("function", "function", "Keyword"),
+        new("game", "game", "Roblox DataModel"), new("getmetatable", "getmetatable", "Lua function"), new("if", "if", "Keyword"),
+        new("Instance", "Instance", "Roblox datatype"), new("ipairs", "ipairs", "Lua function"), new("in", "in", "Keyword"),
+        new("Lighting", "Lighting", "Roblox service"), new("local", "local", "Keyword"), new("math", "math", "Lua library"),
+        new("nil", "nil", "Keyword"), new("not", "not", "Keyword"), new("NumberSequence", "NumberSequence", "Roblox datatype"),
+        new("or", "or", "Keyword"), new("pairs", "pairs", "Lua function"), new("pcall", "pcall", "Lua function"),
+        new("Players", "Players", "Roblox service"), new("print", "print", "Lua function"), new("ReplicatedFirst", "ReplicatedFirst", "Roblox service"),
+        new("ReplicatedStorage", "ReplicatedStorage", "Roblox service"), new("require", "require", "Lua function"), new("return", "return", "Keyword"),
+        new("repeat", "repeat", "Keyword"), new("RunService", "RunService", "Roblox service"), new("script", "script", "Roblox script instance"),
+        new("select", "select", "Lua function"), new("ServerStorage", "ServerStorage", "Roblox service"), new("setmetatable", "setmetatable", "Lua function"),
+        new("SoundService", "SoundService", "Roblox service"), new("string", "string", "Lua library"), new("table", "table", "Lua library"),
+        new("task", "task", "Luau library"), new("then", "then", "Keyword"), new("true", "true", "Keyword"),
+        new("TweenInfo", "TweenInfo", "Roblox datatype"), new("TweenService", "TweenService", "Roblox service"), new("type", "type", "Luau function"),
+        new("typeof", "typeof", "Roblox function"), new("UDim", "UDim", "Roblox datatype"), new("UDim2", "UDim2", "Roblox datatype"),
+        new("until", "until", "Keyword"), new("UserInputService", "UserInputService", "Roblox service"), new("Vector2", "Vector2", "Roblox datatype"),
+        new("Vector3", "Vector3", "Roblox datatype"), new("warn", "warn", "Lua function"), new("while", "while", "Keyword"), new("workspace", "workspace", "Roblox Workspace"),
+    ];
 
     public MainWindow()
     {
         InitializeComponent();
+        if (ThemeManager.ExperimentalTransparentPreview)
+        {
+            TransparencyLevelHint = [WindowTransparencyLevel.Transparent];
+            TransparencyBackgroundFallback = new SolidColorBrush(Color.Parse("#FF0E0E10"));
+            Background = Brushes.Transparent;
+            Title = "Lazuli · transparent preview";
+        }
         Opened += (_, _) => Motion.WindowOpen(this);
+        Opened += (_, _) => Program.MarkUiReady();
         ThemeManager.BackgroundChanged += UpdateBackground;
         Closed += (_, _) => ThemeManager.BackgroundChanged -= UpdateBackground;
+        Closed += (_, _) =>
+        {
+            if (_vm is not null)
+            {
+                _vm.PropertyChanged -= OnVmChanged;
+                _vm.Settings.PropertyChanged -= OnSettingsChanged;
+                _vm.StopBackgroundWork();
+            }
+            _editorAnalysisCancellation?.Cancel();
+            _textMate?.Dispose();
+        };
         Opened += (_, _) => UpdateBackground();
         Opened += (_, _) => UpdateTaskbarBadge();
 
@@ -71,13 +126,47 @@ public partial class MainWindow : Window
         // edição de Lua: fecha ( [ { e aspas, indenta blocos, escreve o end, Ctrl+/ comenta
         _lua = new LuaEditorBehavior(Editor, () => new string(' ', _vm?.Settings.TabSize ?? 4),
             () => _vm?.Settings.AutoPairs ?? true, () => _vm?.Settings.SmartBlocks ?? true);
+        _editorAnalysisTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+        _editorAnalysisTimer.Tick += (_, _) =>
+        {
+            _editorAnalysisTimer.Stop();
+            if (_vm is not null) _ = RunEditorAnalysisAsync(Editor.Text, _vm);
+        };
+        _editorContentSyncTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+        _editorContentSyncTimer.Tick += (_, _) =>
+        {
+            _editorContentSyncTimer.Stop();
+            SyncEditorContent();
+        };
 
         var area = Editor.TextArea;
-        area.Caret.PositionChanged += (_, _) => CaretText.Text = $"Ln {area.Caret.Line}, Col {area.Caret.Column}";
+        area.Caret.PositionChanged += (_, _) =>
+        {
+            var position = $"Ln {area.Caret.Line}, Col {area.Caret.Column}";
+            CaretText.Text = position;
+            SimpleCaretText.Text = position;
+        };
         Editor.TextChanged += (_, _) =>
         {
-            if (!_syncing && _vm?.SelectedTab is { } tab) tab.Content = Editor.Text;
+            if (!_syncing && _loadedTab is not null)
+            {
+                _editorContentSyncTimer.Stop();
+                _editorContentSyncTimer.Start();
+            }
+            ScheduleEditorAnalysis();
         };
+        FunctionPicker.SelectionChanged += (_, _) =>
+        {
+            if (FunctionPicker.SelectedItem is not EditorFunctionItem { Offset: > 0 } target) return;
+            Editor.TextArea.Caret.Offset = Math.Min(target.Offset, Editor.Document.TextLength);
+            Editor.TextArea.Caret.BringCaretToView();
+            Editor.Focus();
+            FunctionPicker.SelectedIndex = 0;
+        };
+        CompletionBox.TextChanged += (_, _) => RefreshCompletions();
+        CompletionBox.KeyDown += OnCompletionKeyDown;
+        CompletionList.Tapped += (_, _) => ApplySelectedCompletion();
+        CompletionScrim.PointerPressed += (_, _) => CloseCompletion();
         // Ctrl + roda do mouse = zoom
         Editor.AddHandler(PointerWheelChangedEvent, OnEditorWheel, RoutingStrategies.Tunnel);
 
@@ -132,12 +221,7 @@ public partial class MainWindow : Window
             // só depois que a janela já apareceu: carrega o realce de sintaxe (é o que mais pesa na abertura)
             Dispatcher.UIThread.Post(InitHighlighting, DispatcherPriority.Background);
         };
-        Closing += (_, _) =>
-        {
-            SaveWindowState();
-            _vm?.FlushSettings();
-            _vm?.SaveSession();
-        };
+        Closing += OnWindowClosing;
 
         DataContextChanged += (_, _) =>
         {
@@ -146,24 +230,50 @@ public partial class MainWindow : Window
             if (_vm is null) return;
             _vm.PropertyChanged += OnVmChanged;
             _vm.Settings.PropertyChanged += OnSettingsChanged;
-            _vm.EditorReloadRequested += () => LoadTab(_vm.SelectedTab);
+            _vm.EditorReloadRequested += () => LoadTab(_vm.SelectedTab, syncCurrentContent: false);
             _vm.OpenFileRequested += () => _ = OpenFilesAsync();
             _vm.FindRequested += OpenSearch;
             _vm.ToggleCommentRequested += () => { Editor.Focus(); _lua?.ToggleComment(); };
             _vm.RenameStarted += OnRenameStarted;
             _vm.PaletteOpened += OnPaletteOpened;
             _vm.CopyConsoleRequested += () => _ = CopyConsoleAsync();
+            _vm.CopyAttachReportRequested += text => _ = CopyTextAsync(text, "Attach report copied");
+            _vm.NavigateToLineRequested += NavigateToLine;
             _vm.SaveHandler = SaveTabAsync;
             _vm.Console.CollectionChanged += (_, _) => Dispatcher.UIThread.Post(() => ConsoleScroll.ScrollToEnd());
             Perf.Apply(this, _vm.Settings);
+            UpdateEditorWorkIntervals();
             RestoreWindowState();
             ApplyAllSettings();
             LoadTab(_vm.SelectedTab);
+            ScheduleEditorAnalysis();
         };
     }
 
 
     private void FocusEditor() => Dispatcher.UIThread.Post(() => Editor.Focus(), DispatcherPriority.Background);
+
+    private async void OnWindowClosing(object? sender, WindowClosingEventArgs e)
+    {
+        if (_closeApproved) return;
+        e.Cancel = true;
+        if (_closingPending) return;
+        _closingPending = true;
+        try
+        {
+            SaveWindowState();
+            if (_vm is { } vm)
+            {
+                vm.FlushSettings();
+                var sessionSaved = vm.SaveSession();
+                if (vm.PersistenceEnabled && (!vm.Settings.RestoreTabs || !sessionSaved) && !await vm.ConfirmExitAsync()) return;
+            }
+            _closeApproved = true;
+            Dispatcher.UIThread.Post(Close);
+        }
+        catch (Exception ex) { CrashLog.Write("closing", ex); _vm?.ShowToast("Couldn't close safely. Save your files and try again."); }
+        finally { _closingPending = false; }
+    }
 
     /// <summary>Abre o painel de busca do editor (Ctrl+F).</summary>
     public void OpenSearch()
@@ -183,10 +293,13 @@ public partial class MainWindow : Window
         // Esc fecha a camada aberta (paleta, confirmação ou menu)
         if (e.Key == Key.Escape)
         {
-            if (_vm.PaletteOpen) { _vm.ClosePalette(); FocusEditor(); }
+            if (_completionOpen) CloseCompletion();
+            else if (_vm.PaletteOpen) { _vm.ClosePalette(); FocusEditor(); }
             else if (_vm.ConfirmOpen) _vm.ConfirmCancelCommand.Execute(null);
             else if (_vm.VersionOpen) { if (!_vm.VersionBusy) _vm.VersionCloseCommand.Execute(null); }
             else if (_vm.TabMenuOpen) _vm.CloseTabMenuCommand.Execute(null);
+            else if (_vm.ScriptInspectorOpen) _vm.CloseScriptInspectorCommand.Execute(null);
+            else if (_vm.EditorIssuesOpen) _vm.CloseEditorIssuesCommand.Execute(null);
             else return;
             e.Handled = true;
             return;
@@ -195,8 +308,11 @@ public partial class MainWindow : Window
         if (e.Key == Key.F2 && !ctrl) { _vm.BeginRenameCommand.Execute(null); e.Handled = true; return; }
         if (!ctrl || _vm.ConfirmOpen || _vm.VersionOpen) return;
 
+        SyncEditorContent();
+
         switch (e.Key)
         {
+            case Key.Space: OpenCompletion(); break;
             case Key.Enter: _vm.RunCommand.Execute(null); break;
             case Key.T:
             case Key.N: _vm.NewTabCommand.Execute(null); break;
@@ -289,6 +405,7 @@ public partial class MainWindow : Window
     private async Task<bool> SaveTabAsync(ScriptTab tab, bool forceDialog)
     {
         if (_vm is null) return false;
+        if (ReferenceEquals(_loadedTab, tab)) SyncEditorContent();
         if (!forceDialog && tab.FilePath is { } existing) return _vm.WriteTab(tab, existing);
 
         var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
@@ -307,6 +424,131 @@ public partial class MainWindow : Window
         if (_vm is null || Clipboard is not { } cb) return;
         await cb.SetTextAsync(_vm.ConsoleText);
         _vm.ShowToast("Output copiado");
+    }
+
+    private async Task CopyTextAsync(string text, string toast)
+    {
+        if (Clipboard is not { } cb) return;
+        await cb.SetTextAsync(text);
+        _vm?.ShowToast(toast);
+    }
+
+    private void ScheduleEditorAnalysis()
+    {
+        if (_vm is null) return;
+        // Stop stale scans as soon as input changes; waiting for the debounce leaves
+        // old whole-document scans consuming a core while the user is still typing.
+        _editorAnalysisCancellation?.Cancel();
+        _editorAnalysisTimer.Stop();
+        _editorAnalysisTimer.Start();
+    }
+
+    private void UpdateEditorWorkIntervals()
+    {
+        var lite = _vm is null ? Perf.IsLowEndHardware() : Perf.IsLite(_vm.Settings);
+        _editorAnalysisTimer.Interval = TimeSpan.FromMilliseconds(lite ? 650 : 350);
+        // Editor.Text materializes the document; avoid rebuilding that snapshot
+        // several times per second on low-memory or low-core machines.
+        _editorContentSyncTimer.Interval = TimeSpan.FromMilliseconds(lite ? 300 : 140);
+    }
+
+    private void SyncEditorContent()
+    {
+        _editorContentSyncTimer.Stop();
+        if (!_syncing && _loadedTab is { } tab) tab.Content = Editor.Text;
+    }
+
+    private async Task RunEditorAnalysisAsync(string source, MainViewModel vm)
+    {
+        var cancellation = new CancellationTokenSource();
+        var previous = _editorAnalysisCancellation;
+        _editorAnalysisCancellation = cancellation;
+        previous?.Cancel();
+        try
+        {
+            var report = await Task.Run(() => LuauEditorAnalysis.Analyze(source, cancellation.Token), cancellation.Token);
+            if (cancellation.IsCancellationRequested) return;
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (!cancellation.IsCancellationRequested && ReferenceEquals(_vm, vm)) vm.ApplyEditorAnalysis(report);
+            });
+        }
+        catch (OperationCanceledException) { }
+        finally
+        {
+            if (ReferenceEquals(_editorAnalysisCancellation, cancellation)) _editorAnalysisCancellation = null;
+            cancellation.Dispose();
+        }
+    }
+
+    private void NavigateToLine(int lineNumber)
+    {
+        if (Editor.Document.LineCount == 0) return;
+        var line = Editor.Document.GetLineByNumber(Math.Clamp(lineNumber, 1, Editor.Document.LineCount));
+        Editor.TextArea.Caret.Offset = line.Offset;
+        Editor.TextArea.Caret.BringCaretToView();
+        Editor.Focus();
+    }
+
+    private void OpenCompletion()
+    {
+        var text = Editor.Text;
+        var caret = Editor.TextArea.Caret.Offset;
+        var start = caret;
+        while (start > 0 && LuaEditing.IsWordChar(text[start - 1])) start--;
+        _completionStart = start;
+        _completionLength = caret - start;
+        _completionOpen = true;
+        CompletionLayer.IsVisible = true;
+        CompletionBox.Text = text[start..caret];
+        RefreshCompletions();
+        CompletionBox.Focus();
+        CompletionBox.SelectAll();
+    }
+
+    private void RefreshCompletions()
+    {
+        if (!_completionOpen) return;
+        var query = CompletionBox.Text?.Trim() ?? "";
+        var matches = CompletionCatalog.Where(item => query.Length == 0
+                || item.Label.StartsWith(query, StringComparison.OrdinalIgnoreCase)
+                || item.Label.Contains(query, StringComparison.OrdinalIgnoreCase))
+            .Take(40).ToList();
+        CompletionList.ItemsSource = matches;
+        CompletionList.SelectedIndex = matches.Count > 0 ? 0 : -1;
+    }
+
+    private void OnCompletionKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape) { CloseCompletion(); e.Handled = true; }
+        else if (e.Key is Key.Enter or Key.Tab) { ApplySelectedCompletion(); e.Handled = true; }
+        else if ((e.Key is Key.Down or Key.Up) && CompletionList.ItemCount > 0)
+        {
+            var delta = e.Key == Key.Down ? 1 : -1;
+            CompletionList.SelectedIndex = (CompletionList.SelectedIndex + delta + CompletionList.ItemCount) % CompletionList.ItemCount;
+            if (CompletionList.SelectedItem is { } selected) CompletionList.ScrollIntoView(selected);
+            e.Handled = true;
+        }
+    }
+
+    private void ApplySelectedCompletion()
+    {
+        if (CompletionList.SelectedItem is not CodeCompletionSuggestion suggestion) return;
+        var doc = Editor.Document;
+        if (_completionStart < 0 || _completionStart > doc.TextLength) { CloseCompletion(); return; }
+        var length = Math.Min(_completionLength, doc.TextLength - _completionStart);
+        doc.Replace(_completionStart, length, suggestion.InsertText);
+        Editor.TextArea.Caret.Offset = _completionStart + suggestion.InsertText.Length;
+        CloseCompletion();
+        Editor.TextArea.Caret.BringCaretToView();
+        Editor.Focus();
+    }
+
+    private void CloseCompletion()
+    {
+        _completionOpen = false;
+        CompletionLayer.IsVisible = false;
+        Editor.Focus();
     }
 
     // ---------- Arrastar e soltar ----------
@@ -364,14 +606,28 @@ public partial class MainWindow : Window
         if (_vm is null || _windowRestored) return;
         _windowRestored = true;
         var s = _vm.Settings;
-        if (s.WindowWidth >= MinWidth && s.WindowHeight >= MinHeight) { Width = s.WindowWidth; Height = s.WindowHeight; }
-        // layout detalhado: janela maior (mais páginas e painéis)
-        // layout simples: janela compacta
-        if (_vm.IsSimple) { MinWidth = 560; MinHeight = 340; Width = 760; Height = 460; }
-        if (!_vm.IsSimple) { MinWidth = 960; MinHeight = 600; if (Width < 1120) Width = 1120; if (Height < 700) Height = 700; }
+        var screen = Screens.ScreenFromPoint(Position) ?? Screens.Primary;
+        var scale = screen?.Scaling ?? 1;
+        var availableWidth = screen is null ? 1920 : screen.WorkingArea.Width / scale;
+        var availableHeight = screen is null ? 1080 : screen.WorkingArea.Height / scale;
+        var size = FitWindow(s.WindowWidth, s.WindowHeight, _vm.IsSimple, availableWidth, availableHeight);
+        MinWidth = Math.Min(_vm.IsSimple ? 560 : 960, Math.Max(200, availableWidth - 24));
+        MinHeight = Math.Min(_vm.IsSimple ? 340 : 600, Math.Max(160, availableHeight - 24));
+        Width = size.Width; Height = size.Height;
         // sempre abre centralizada (só o tamanho é lembrado)
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         if (s.WindowMaximized) WindowState = WindowState.Maximized;
+    }
+
+    internal static Size FitWindow(double savedWidth, double savedHeight, bool simple, double availableWidth, double availableHeight)
+    {
+        var maxWidth = Math.Max(200, availableWidth - 24);
+        var maxHeight = Math.Max(160, availableHeight - 24);
+        var minWidth = Math.Min(simple ? 560 : 960, maxWidth);
+        var minHeight = Math.Min(simple ? 340 : 600, maxHeight);
+        var width = double.IsFinite(savedWidth) && savedWidth > 0 ? savedWidth : simple ? 900 : 1120;
+        var height = double.IsFinite(savedHeight) && savedHeight > 0 ? savedHeight : simple ? 600 : 700;
+        return new Size(Math.Clamp(width, minWidth, maxWidth), Math.Clamp(height, minHeight, maxHeight));
     }
 
     private void SaveWindowState()
@@ -398,6 +654,7 @@ public partial class MainWindow : Window
             case nameof(AppSettings.SyntaxTheme): ApplyTheme(); break;
             case nameof(AppSettings.PerformanceMode):
                 Perf.Apply(this, _vm!.Settings);
+                UpdateEditorWorkIntervals();
                 break;
             case nameof(AppSettings.HighlightCurrentLine):
             case nameof(AppSettings.TabSize): ApplyOptions(); break;
@@ -484,6 +741,12 @@ public partial class MainWindow : Window
             case nameof(MainViewModel.VersionOpen) when vm.VersionOpen:
                 Dispatcher.UIThread.Post(() => Motion.FadeIn(VersionLayer, 110), DispatcherPriority.Loaded);
                 break;
+            case nameof(MainViewModel.ScriptInspectorOpen) when vm.ScriptInspectorOpen:
+                Dispatcher.UIThread.Post(() => Motion.FadeIn(InspectorLayer, 110), DispatcherPriority.Loaded);
+                break;
+            case nameof(MainViewModel.EditorIssuesOpen) when vm.EditorIssuesOpen:
+                Dispatcher.UIThread.Post(() => Motion.FadeIn(EditorIssuesLayer, 110), DispatcherPriority.Loaded);
+                break;
             case nameof(MainViewModel.TabMenuOpen) when vm.TabMenuOpen:
                 Dispatcher.UIThread.Post(() => Motion.FadeIn(TabMenuLayer, 90), DispatcherPriority.Loaded);
                 break;
@@ -566,10 +829,15 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
-    private void LoadTab(ScriptTab? tab)
+    private void LoadTab(ScriptTab? tab, bool syncCurrentContent = true)
     {
+        // Reload requests already changed the model; stale editor text must not overwrite it.
+        if (syncCurrentContent) SyncEditorContent();
+        _editorContentSyncTimer.Stop();
         _syncing = true;
         Editor.Text = tab?.Content ?? "";
+        _loadedTab = tab;
         _syncing = false;
+        ScheduleEditorAnalysis();
     }
 }

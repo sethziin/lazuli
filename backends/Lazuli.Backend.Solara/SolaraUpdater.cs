@@ -16,6 +16,7 @@ internal sealed class SolaraUpdater(string bundledDll, string storeDir)
 {
     private static readonly string[] Mirrors = ["https://getsolara.dev", "https://getsolara.gg", "https://solara.gg"];
     private const string DllName = "SolaraV3.dll";
+    private const long MaxDllBytes = 200L * 1024 * 1024;
 
     private static readonly HttpClient Http = CreateHttp();
 
@@ -83,18 +84,32 @@ internal sealed class SolaraUpdater(string bundledDll, string storeDir)
 
         if (hasBundled && await Sha256Async(bundledDll, ct) == hash) { Remember(null); return bundledDll; }
 
-        var cached = Path.Combine(storeDir, $"SolaraV3-{hash[..16]}.dll");
+        var cached = Path.Combine(storeDir, $"SolaraV3-{hash}.dll");
         if (File.Exists(cached) && await Sha256Async(cached, ct) == hash) { Remember(cached); return cached; }
 
         log(LogLevel.Info, $"New SolaraV3.dll available ({Str(manifest.Value, "version")}: {Str(manifest.Value, "changelog")}). Downloading…");
         var tmp = cached + ".part";
         try
         {
-            using (var resp = await Http.GetAsync($"{mirror}/download/v3/{DllName}", HttpCompletionOption.ResponseHeadersRead, ct))
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(120));
+            var token = timeout.Token;
+            using (var resp = await Http.GetAsync($"{mirror}/download/v3/{DllName}", HttpCompletionOption.ResponseHeadersRead, token))
             {
                 resp.EnsureSuccessStatusCode();
+                if (resp.Content.Headers.ContentLength is { } length && length != size)
+                    throw new InvalidDataException("download size doesn't match the manifest");
+                await using var input = await resp.Content.ReadAsStreamAsync(token);
                 await using var fs = File.Create(tmp);
-                await resp.Content.CopyToAsync(fs, ct);
+                var buffer = new byte[81920];
+                long received = 0;
+                int count;
+                while ((count = await input.ReadAsync(buffer, token)) > 0)
+                {
+                    received += count;
+                    if (received > size) throw new InvalidDataException("download exceeds the manifest size");
+                    await fs.WriteAsync(buffer.AsMemory(0, count), token);
+                }
             }
             var len = new FileInfo(tmp).Length;
             var got = await Sha256Async(tmp, ct);
@@ -106,12 +121,12 @@ internal sealed class SolaraUpdater(string bundledDll, string storeDir)
             log(LogLevel.Success, "SolaraV3.dll updated and verified (SHA-256).");
             return cached;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            try { File.Delete(tmp); } catch { }
             log(LogLevel.Warning, $"Couldn't update SolaraV3.dll ({ex.Message}); using the current DLL.");
             return fallback;
         }
+        finally { try { File.Delete(tmp); } catch { } }
     }
 
     /// <summary>Só consulta: true se o manifesto tem uma DLL diferente da que está em uso.</summary>
@@ -140,7 +155,19 @@ internal sealed class SolaraUpdater(string bundledDll, string storeDir)
             {
                 using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 cts.CancelAfter(TimeSpan.FromSeconds(8));
-                var text = await Http.GetStringAsync($"{m}/download/v3/manifest.json", cts.Token);
+                using var response = await Http.GetAsync($"{m}/download/v3/manifest.json", HttpCompletionOption.ResponseHeadersRead, cts.Token);
+                response.EnsureSuccessStatusCode();
+                if (response.Content.Headers.ContentLength is > 64 * 1024) continue;
+                await using var stream = await response.Content.ReadAsStreamAsync(cts.Token);
+                var buffer = new byte[64 * 1024 + 1]; var count = 0;
+                while (count < buffer.Length)
+                {
+                    var read = await stream.ReadAsync(buffer.AsMemory(count), cts.Token);
+                    if (read == 0) break;
+                    count += read;
+                }
+                if (count > 64 * 1024) continue;
+                var text = System.Text.Encoding.UTF8.GetString(buffer, 0, count).TrimStart('\uFEFF');
                 using var doc = JsonDocument.Parse(text);
                 return (m, doc.RootElement.Clone());
             }
@@ -151,9 +178,10 @@ internal sealed class SolaraUpdater(string bundledDll, string storeDir)
 
     private static (string Hash, long Size)? FindFile(JsonElement manifest, string name)
     {
-        if (!manifest.TryGetProperty("files", out var files) || files.ValueKind != JsonValueKind.Array) return null;
+        if (manifest.ValueKind != JsonValueKind.Object || !manifest.TryGetProperty("files", out var files) || files.ValueKind != JsonValueKind.Array) return null;
         foreach (var f in files.EnumerateArray())
-            if (Str(f, "name") == name && Str(f, "hash") is { Length: 64 } h && f.TryGetProperty("size", out var s) && s.TryGetInt64(out var size))
+            if (Str(f, "name") == name && Str(f, "hash") is { Length: 64 } h && h.All(Uri.IsHexDigit)
+                && f.TryGetProperty("size", out var s) && s.ValueKind == JsonValueKind.Number && s.TryGetInt64(out var size) && size > 0 && size <= MaxDllBytes)
                 return (h.ToLowerInvariant(), size);
         return null;
     }
@@ -165,8 +193,19 @@ internal sealed class SolaraUpdater(string bundledDll, string storeDir)
     {
         try
         {
+            if (new FileInfo(CurrentFile).Length > 4096) return null;
             var p = File.ReadAllText(CurrentFile).Trim();
-            return p.Length > 0 && File.Exists(p) ? p : null;
+            if (p.Length == 0 || !Path.IsPathFullyQualified(p)) return null;
+            var full = Path.GetFullPath(p);
+            if (!string.Equals(Path.GetDirectoryName(full), Path.GetFullPath(storeDir).TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase)) return null;
+            for (string? current = full; current is not null; current = Path.GetDirectoryName(current))
+                if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0) return null;
+            var fileName = Path.GetFileNameWithoutExtension(full);
+            if (!Path.GetExtension(full).Equals(".dll", StringComparison.OrdinalIgnoreCase) || !fileName.StartsWith("SolaraV3-", StringComparison.Ordinal)) return null;
+            var expected = fileName["SolaraV3-".Length..];
+            if (expected.Length != 64 || !expected.All(Uri.IsHexDigit)) return null;
+            using var stream = File.OpenRead(full);
+            return Convert.ToHexString(SHA256.HashData(stream)).Equals(expected, StringComparison.OrdinalIgnoreCase) ? full : null;
         }
         catch { return null; }
     }

@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Backend (plugin) Madium: o app faz o papel do Madium.exe. É o servidor do pipe \.\pipe\madium; o Madium.dll (já dentro do
+    Roblox patchado) conecta como cliente. Protocolo decodificado em re-lab\analysis\madium\NOTES.md.
+    Não faz o patch do Roblox: precisa de um Roblox já patchado (RobloxPlayerBeta.dll trocada + Madium.dll + cache.bin).
+    Não é referenciado pela UI: o app o encontra em backends\madium\ (veja backends\README.md).
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <PlatformTarget>x64</PlatformTarget>
+
+    <BackendId>madium</BackendId>
+    <BackendDisplayName>Madium</BackendDisplayName>
+    <BackendFactory>Lazuli.MadiumBackend.MadiumFactory</BackendFactory>
+    <BackendRequiresAdmin>false</BackendRequiresAdmin>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Lazuli.Contracts\Lazuli.Contracts.csproj" Private="false" />
+  </ItemGroup>
+
+  <Import Project="..\Backend.targets" />
+
+</Project>

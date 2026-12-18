@@ -14,6 +14,7 @@ namespace Lazuli.UI.Services;
 internal static class Installer
 {
     private const string ResourcePrefix = "plugin/";
+    internal static string? StartupWarning { get; private set; }
 
     /// <summary>Pasta de instalação. LAZULI_INSTALL_DIR troca (testes).</summary>
     public static string InstallDir =>
@@ -44,21 +45,21 @@ internal static class Installer
                 return false; // já é a cópia instalada
 
             var target = Path.Combine(installDir, "Lazuli.exe");
+            SafePaths.EnsureNoLinks(installDir, installDir);
             Directory.CreateDirectory(installDir);
+            var installerLockPath = Path.Combine(installDir, ".installer.lock");
+            SafePaths.EnsureNoLinks(installerLockPath, installDir);
+            using var installerLock = new FileStream(installerLockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
 
             var firstInstall = !File.Exists(target);
             var installed = firstInstall ? null : ReadVersion(target);
             // instala/atualiza só se não houver cópia, ou se esta for mais nova (a instalada pode ter se atualizado sozinha para algo mais novo)
-            if (!IsRunning(target) && (installed is null || installed < AppInfo.Version))
+            if (!IsRunning(target) && !FileDeployment.TryRecover(installDir, out var recoveryError))
+                throw new UpdateException("Installation recovery failed: " + recoveryError);
+            if (!IsRunning(target) && (installed is null || installed < AppInfo.Version
+                || installed == AppInfo.Version && !EmbeddedPluginsMatch(installDir, resources)))
             {
-                var tmp = target + ".new";
-                // cópia por stream: File.Copy levaria junto a marca "baixado da internet" (Zone.Identifier). O usuário já aprovou ESTE arquivo ao abri-lo;
-                // a cópia instalada é um arquivo novo nosso, como o de qualquer instalador, então o Windows não precisa perguntar de novo a cada abertura.
-                using (var src = new FileStream(self, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-                using (var dst = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
-                    src.CopyTo(dst, 1 << 20);
-                File.Move(tmp, target, overwrite: true);
-                ExtractPlugin(installDir, resources);
+                InstallBundle(installDir, self, stage => ExtractPlugin(stage, resources));
                 if (firstInstall) CreateStartMenuShortcut(target);
             }
 
@@ -66,6 +67,43 @@ internal static class Installer
             foreach (var a in args) psi.ArgumentList.Add(a);
             using var p = Process.Start(psi);
             return p is not null;
+        }
+        catch (Exception ex) { CrashLog.Write("installation", ex); StartupWarning = "Lazuli could not install itself: " + ex.Message + " The editor can open here, but the embedded plugins were not installed."; return false; }
+    }
+
+    internal static void InstallBundle(string installDir, string sourceExe, Action<string> extract)
+    {
+        var stage = Path.Combine(installDir, ".update", "installer-" + Guid.NewGuid().ToString("N"));
+        SafePaths.EnsureNoLinks(stage, installDir);
+        try
+        {
+            Directory.CreateDirectory(stage);
+            File.Copy(sourceExe, Path.Combine(stage, "Lazuli.exe"));
+            extract(stage);
+            var root = Path.Combine(stage, "backends");
+            var discovery = Backends.BackendCatalog.Discover(root);
+            if (discovery.Backends.Count == 0 || discovery.Problems.Count > 0)
+                throw new UpdateException("Embedded plugins are missing or invalid.");
+            foreach (var entry in discovery.Backends) Backends.BackendCatalog.VerifyIntegrity(entry);
+            FileDeployment.Apply(stage, installDir, "Lazuli.exe");
+        }
+        finally { try { if (Directory.Exists(stage)) Directory.Delete(stage, true); } catch { } }
+    }
+
+    private static bool EmbeddedPluginsMatch(string installDir, string[] resources)
+    {
+        try
+        {
+            foreach (var name in resources)
+            {
+                if (!TryParsePluginResource(name, out var id, out var file)) return false;
+                var path = Path.Combine(installDir, "backends", id, file);
+                SafePaths.EnsureNoLinks(path, installDir);
+                using var embedded = typeof(Installer).Assembly.GetManifestResourceStream(name)!;
+                using var installed = File.OpenRead(path);
+                if (!System.Security.Cryptography.SHA256.HashData(embedded).AsSpan().SequenceEqual(System.Security.Cryptography.SHA256.HashData(installed))) return false;
+            }
+            return true;
         }
         catch { return false; }
     }
@@ -79,14 +117,17 @@ internal static class Installer
         try
         {
             var root = Path.Combine(Updates.AppInfo.AppDir, "backends");
+            if (File.Exists(Path.Combine(Updates.AppInfo.AppDir, FileDeployment.RecoveryMarker))) return;
             if (!Directory.Exists(root)) return;
+            SafePaths.EnsureNoLinks(root, Updates.AppInfo.AppDir);
             foreach (var dir in Directory.EnumerateDirectories(root))
             {
+                SafePaths.EnsureNoLinks(dir, root);
                 var manifest = Path.Combine(dir, "backend.json");
                 if (!File.Exists(manifest)) continue;
-                using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(manifest));
-                if (!doc.RootElement.TryGetProperty("files", out var files) || files.ValueKind != System.Text.Json.JsonValueKind.Object) continue;
-                var listed = files.EnumerateObject().Select(p => p.Name.Replace('/', '\\')).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                SafePaths.EnsureNoLinks(manifest, root);
+                var parsed = Backends.BackendManifest.Parse(File.ReadAllText(manifest));
+                var listed = parsed.Files.Keys.Select(p => p.Replace('/', '\\')).ToHashSet(StringComparer.OrdinalIgnoreCase);
                 foreach (var f in Directory.EnumerateFiles(dir, "*", SearchOption.TopDirectoryOnly))
                 {
                     var name = Path.GetFileName(f);
@@ -99,15 +140,31 @@ internal static class Installer
         catch { /* limpeza é só higiene: nunca impede de abrir */ }
     }
 
+    /// <summary>
+    /// Nome de recurso "plugin/&lt;id&gt;/&lt;arquivo&gt;" → (id, arquivo). Recusa id fora do padrão dos backends e nome de arquivo com caminho:
+    /// o que vem do nome do recurso nunca escolhe uma pasta fora de backends\&lt;id&gt;\.
+    /// </summary>
+    internal static bool TryParsePluginResource(string name, out string id, out string file)
+    {
+        id = file = "";
+        if (!name.StartsWith(ResourcePrefix, StringComparison.Ordinal)) return false;
+        var parts = name[ResourcePrefix.Length..].Split('/');
+        if (parts.Length != 2 || !Backends.BackendManifest.IsValidId(parts[0])) return false;
+        if (parts[1].Length == 0 || parts[1] is "." or ".." || parts[1].IndexOfAny(['\\', ':', '/']) >= 0 || parts[1] != Path.GetFileName(parts[1])) return false;
+        id = parts[0]; file = parts[1];
+        return true;
+    }
+
+    /// <summary>Extrai todos os plugins embutidos para backends\&lt;id&gt;\ (um exe único leva Solara, Xeno e Madium).</summary>
     private static void ExtractPlugin(string installDir, string[] resources)
     {
-        var dir = Path.Combine(installDir, "backends", "solara");
-        Directory.CreateDirectory(dir);
         foreach (var name in resources)
         {
+            if (!TryParsePluginResource(name, out var id, out var fileName)) throw new InvalidDataException("Invalid embedded plugin path.");
+            var dir = Path.Combine(installDir, "backends", id);
+            Directory.CreateDirectory(dir);
             using var s = typeof(Installer).Assembly.GetManifestResourceStream(name)!;
-            var file = Path.Combine(dir, name[ResourcePrefix.Length..].Replace("solara/", "", StringComparison.Ordinal));
-            using var fs = File.Create(file);
+            using var fs = File.Create(Path.Combine(dir, fileName));
             s.CopyTo(fs);
         }
     }
@@ -133,6 +190,7 @@ internal static class Installer
     /// <summary>Atalho no Menu Iniciar (só na primeira instalação e só na instalação padrão, não nos testes).</summary>
     private static void CreateStartMenuShortcut(string target)
     {
+        if (!OperatingSystem.IsWindows()) return;
         try
         {
             if (Environment.GetEnvironmentVariable("LAZULI_INSTALL_DIR") is { Length: > 0 }) return;

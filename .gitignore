@@ -1,33 +1,29 @@
+# Build outputs and local packages
 bin/
 obj/
+.vs/
 .nuget/
 publish/
-.vs/
-build-quorum/
-publish-quorum/
-pack-quorum/
-
-scripts/keys/
-dist/
-publish-lite/
-publish-xeno/
-.update/
-.test/
-tools/cloudflare/node_modules/
-tools/cloudflare/.npm-cache/
-src/Lazuli.UI/Embedded/
-release/
-.test/
-
-# fora do repositório público: dependem de arquivos de terceiros em pastas locais
-backends/Executor.Backend.Xeno/
-src/Executor.Quorum/
-scripts/pack-quorum.ps1
-
-# saídas e estado local
-release/
 publish-*/
-.wrangler/
-tools/cloudflare/.wrangler/
+build-*/
+pack-*/
+dist/
+release/
+artifacts/
 .test/
-src/Lazuli.UI/app.quorum.manifest
+.update/
+.staging/
+vendor/AvaloniaEdit-upstream.git/
+
+# Local credentials and Cloudflare state
+scripts/keys/
+scripts/make-update.ps1
+scripts/make-cert.ps1
+tools/UpdateTool/
+tools/cloudflare/
+.wrangler/
+
+# Optional third-party assets excluded from the public repository
+backends/Executor.Backend.Xeno/
+src/Lazuli.UI/Embedded/
+

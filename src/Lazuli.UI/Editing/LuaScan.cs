@@ -11,13 +11,13 @@ public readonly record struct LuaTok(string Text, int Start, bool IsWord);
 /// </summary>
 public static class LuaScan
 {
-    public static LuaState StateAt(string s, int offset) => Scan(s, offset, null);
+    public static LuaState StateAt(string s, int offset, CancellationToken cancellationToken = default) => Scan(s, offset, null, cancellationToken);
 
     /// <summary>Tokens (palavras e colchetes) que começam antes de <paramref name="limit"/>.</summary>
-    public static List<LuaTok> Tokens(string s, int limit = int.MaxValue)
+    public static List<LuaTok> Tokens(string s, int limit = int.MaxValue, CancellationToken cancellationToken = default)
     {
         var list = new List<LuaTok>();
-        Scan(s, limit, list);
+        Scan(s, limit, list, cancellationToken);
         return list;
     }
 
@@ -39,12 +39,13 @@ public static class LuaScan
         return idx < 0 ? -1 : idx + close.Length;
     }
 
-    private static LuaState Scan(string s, int limit, List<LuaTok>? toks)
+    private static LuaState Scan(string s, int limit, List<LuaTok>? toks, CancellationToken cancellationToken)
     {
         var n = s.Length;
         var i = 0;
         while (i < n && i < limit)
         {
+            if ((i & 0x3fff) == 0) cancellationToken.ThrowIfCancellationRequested();
             var c = s[i];
 
             // comentário

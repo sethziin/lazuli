@@ -34,6 +34,7 @@ public sealed record BackendManifest(
     /// <summary>Lê e valida o manifesto. Lança <see cref="FormatException"/> com uma mensagem que a UI pode mostrar.</summary>
     public static BackendManifest Parse(string json)
     {
+        if (System.Text.Encoding.UTF8.GetByteCount(json) > 64 * 1024) throw new FormatException($"{FileName} exceeds 64 KiB.");
         JsonDocument doc;
         try { doc = JsonDocument.Parse(json); }
         catch (JsonException ex) { throw new FormatException($"Invalid {FileName}: {ex.Message}"); }

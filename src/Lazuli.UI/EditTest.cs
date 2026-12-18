@@ -1,5 +1,7 @@
 #if DEBUG
 using Avalonia.Input;
+using Avalonia.Controls;
+using Avalonia.VisualTree;
 using Avalonia.Threading;
 using AvaloniaEdit;
 using AvaloniaEdit.Editing;
@@ -97,7 +99,24 @@ public static class EditTest
             // o texto do editor é o que a aba guarda
             Set(ed, "|");
             Type(ed, "foo(");
+        });
+        await Task.Delay(250);
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
             Check("editor: a aba recebe o texto com o par", vm.SelectedTab!.Content == "foo()", vm.SelectedTab.Content);
+
+            var clear = window.GetVisualDescendants().OfType<Button>()
+                .Single(button => ReferenceEquals(button.Command, vm.ClearEditorCommand));
+            Set(ed, "pending text|");
+            clear.Command!.Execute(clear.CommandParameter);
+            Check("Clear button empties the real editor and selected tab before debounce", ed.Text == "" && vm.SelectedTab!.Content == "");
+            clear.Command!.Execute(clear.CommandParameter);
+            Check("Clear button remains valid for an empty editor", ed.Text == "" && vm.SelectedTab!.Content == "");
+        });
+        await Task.Delay(250);
+        Check("Clear reload survives pending editor synchronization", vm.SelectedTab!.Content == "" && ed.Text == "");
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
 
             // opções
             vm.Settings.AutoPairs = false;
@@ -117,6 +136,7 @@ public static class EditTest
             Type(ed, "-- não é isso, né? ok");
             Check("editor: texto comum e acentos saem iguais", ed.Text == "-- não é isso, né? ok", ed.Text);
         });
+        Environment.ExitCode = _fail == 0 ? 0 : 1;
         Console.WriteLine($"\nRESULTADO (editor real): {_pass} ok, {_fail} falha(s)");
     }
 }

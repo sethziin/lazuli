@@ -62,40 +62,69 @@ public static class Maintenance
     }
 
     /// <summary>Esvazia o conteúdo das pastas (mantém a pasta em si); conta e soma só o que conseguiu apagar.</summary>
-    private static CleanResult ClearAll(IEnumerable<string> dirs)
+    internal static CleanResult ClearAll(IEnumerable<string> dirs)
     {
         var files = 0;
         long bytes = 0;
         foreach (var dir in dirs)
         {
-            if (!Directory.Exists(dir)) continue;
-            foreach (var f in SafeEnumerate(dir))
+            string root;
+            try
             {
+                root = Path.GetFullPath(dir);
+                SafePaths.EnsureNoLinks(root);
+                if (!Directory.Exists(root)) continue;
+            }
+            catch { continue; }
+
+            var pending = new Stack<string>();
+            var visited = new List<string>();
+            pending.Push(root);
+            while (pending.TryPop(out var current))
+            {
+                string[] entries;
                 try
                 {
-                    var len = new FileInfo(f).Length;
-                    File.SetAttributes(f, FileAttributes.Normal);
-                    File.Delete(f);
-                    files++; bytes += len;
+                    EnsureCleanupPath(current, root);
+                    entries = Directory.GetFileSystemEntries(current);
                 }
-                catch { /* em uso ou sem permissão: pula */ }
+                catch { continue; }
+                visited.Add(current);
+                foreach (var entry in entries)
+                {
+                    try
+                    {
+                        EnsureCleanupPath(entry, root);
+                        if ((File.GetAttributes(entry) & FileAttributes.Directory) != 0)
+                        {
+                            pending.Push(entry);
+                            continue;
+                        }
+                        var len = new FileInfo(entry).Length;
+                        EnsureCleanupPath(entry, root);
+                        File.SetAttributes(entry, FileAttributes.Normal);
+                        File.Delete(entry);
+                        files++; bytes += len;
+                    }
+                    catch { /* link, arquivo em uso ou sem permissão: pula */ }
+                }
             }
-            // remove subpastas que ficaram vazias (de baixo para cima)
-            foreach (var sub in SafeEnumerateDirs(dir).OrderByDescending(d => d.Length))
-                try { if (!Directory.EnumerateFileSystemEntries(sub).Any()) Directory.Delete(sub); } catch { }
+            // Apenas diretórios vazios já visitados; nunca remove a raiz nem segue um link.
+            for (var i = visited.Count - 1; i >= 0; i--)
+            {
+                var sub = visited[i];
+                if (sub == root) continue;
+                try { EnsureCleanupPath(sub, root); Directory.Delete(sub, recursive: false); }
+                catch { /* ainda contém arquivos, virou link ou está em uso */ }
+            }
         }
         return new CleanResult(files, bytes);
     }
 
-    private static IEnumerable<string> SafeEnumerate(string dir)
+    private static void EnsureCleanupPath(string path, string root)
     {
-        try { return Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories).ToList(); }
-        catch { return []; }
-    }
-
-    private static IEnumerable<string> SafeEnumerateDirs(string dir)
-    {
-        try { return Directory.EnumerateDirectories(dir, "*", SearchOption.AllDirectories).ToList(); }
-        catch { return []; }
+        SafePaths.EnsureNoLinks(path, root);
+        // Também recusa uma raiz cujo ancestral seja uma junction ou um link.
+        SafePaths.EnsureNoLinks(root);
     }
 }

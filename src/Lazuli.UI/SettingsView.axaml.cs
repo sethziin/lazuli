@@ -1,9 +1,12 @@
 using Avalonia.Controls;
+using Avalonia.Controls.Shapes;
+using Avalonia.Automation;
 using Avalonia.Platform.Storage;
 using Avalonia.Media;
 using Lazuli.UI.Services;
 using Avalonia.Input;
 using Avalonia.LogicalTree;
+using Lazuli.Contracts;
 
 namespace Lazuli.UI;
 
@@ -28,7 +31,8 @@ public partial class SettingsView : UserControl
     public SettingsView()
     {
         InitializeComponent();
-        DoneBtn.Click += (_, _) => CloseView();
+        DetailedBackBtn.Click += (_, _) => CloseView();
+        SimpleBackBtn.Click += (_, _) => CloseView();
         KeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape)
@@ -71,42 +75,47 @@ public partial class SettingsView : UserControl
 
     private bool IsSimple => Classes.Contains("simple");
 
-    /// <summary>Layout simples: sem abas nem busca, uma lista curta com as opções marcadas "core". O layout só muda reiniciando.</summary>
+    /// <summary>O layout é definido na abertura do app e só muda após reiniciar.</summary>
     private void ApplyLayoutMode(bool simple)
     {
         Classes.Set("simple", simple);
-        // simples: sem fundo próprio, aparece o mesmo fundo do editor (cor ou imagem); o editor some enquanto isto está aberto
-        if (simple) Background = Brushes.Transparent;
-        // temas: "Theme" à esquerda e bolinhas da cor de destaque à direita, como as outras linhas;
-        // a escolhida ganha um anel. Sem caixas nem nomes embaixo.
-        ThemeLabel.IsVisible = simple;
-        Grid.SetColumn(ThemeSwatches, simple ? 1 : 0);
-        Grid.SetColumnSpan(ThemeSwatches, simple ? 1 : 2);
-        foreach (var (name, tile) in _tiles)
-        {
-            tile.Width = tile.Height = simple ? 24 : 0;
-            if (!simple) { tile.Width = 64; tile.Height = 40; }
-            tile.CornerRadius = new Avalonia.CornerRadius(simple ? 12 : 8);
-            if (simple) tile.Background = Brushes.Transparent;
-            if (tile.Child is Avalonia.Controls.Shapes.Ellipse dot) dot.Width = dot.Height = 14;
-            if (tile.Parent is StackPanel sp && sp.Parent is Button b)
-            {
-                foreach (var t in sp.Children.OfType<TextBlock>()) t.IsVisible = !simple;
-                b.Padding = new Avalonia.Thickness(simple ? 1 : 5);
-                b.CornerRadius = new Avalonia.CornerRadius(simple ? 14 : 4);
-                // "Custom" fica um pouco separado dos temas prontos
-                b.Margin = simple ? new Avalonia.Thickness(name == ThemeManager.Custom ? 10 : 0, 0, 2, 0) : new Avalonia.Thickness(0, 0, 6, 6);
-            }
-        }
+        // Deixa a imagem/papel de parede da janela continuar visível sob as configurações.
+        Background = Brushes.Transparent;
+        ThemeLabel.Text = simple ? "Theme" : "Choose a color theme";
+        ThemeDescription.IsVisible = !simple;
+        SimpleThemeChoices.IsVisible = simple;
+        ThemeSwatches.IsVisible = !simple;
         _refreshAppearance?.Invoke();
+        SidePanel.IsVisible = !simple;
+        SettingsGrid.ColumnDefinitions[0].Width = simple ? new GridLength(0) : new GridLength(208);
         TopBar.IsVisible = !simple;
-        ResetBtn.IsVisible = !simple;
-        DoneBtn.Content = simple ? "Done" : "Back to editor";
-        Body.Margin = simple ? new Avalonia.Thickness(22, 8, 22, 8) : new Avalonia.Thickness(24, 18, 24, 8);
-        Body.MaxWidth = simple ? 620 : 780;
-        FooterGrid.Height = simple ? 50 : 58;
-        FooterGrid.Margin = simple ? new Avalonia.Thickness(22, 0) : new Avalonia.Thickness(24, 0);
+        SimpleBackBtn.IsVisible = simple;
+        FooterSurface.IsVisible = !simple;
+        // Reserva espaço para Voltar mesmo na largura mínima da janela.
+        Body.Margin = simple ? new Avalonia.Thickness(52, 10, 52, 0) : new Avalonia.Thickness(28, 20, 28, 12);
+        Body.MaxWidth = simple ? 680 : 820;
+        if (simple) ArrangeSimpleRows();
         ApplyFilter(SearchBox.Text ?? "");
+    }
+
+    private void ArrangeSimpleRows()
+    {
+        if (SimpleRows.IsVisible) return;
+
+        Border[] rows =
+        [
+            ThemeRow, BackgroundRow, LayoutRow, AlwaysOnTopRow,
+            RobloxVersionRow, BackendRow, AutoAttachRow, MultiClientRow,
+            AutoUpdateRow, McpRow
+        ];
+        foreach (var row in rows)
+        {
+            if (row.Parent is Panel group) group.Children.Remove(row);
+            row.IsVisible = true;
+            SimpleRows.Children.Add(row);
+        }
+        foreach (var page in _pages) page.IsVisible = false;
+        SimpleRows.IsVisible = true;
     }
 
     /// <summary>Mostra a aba escolhida (limpando a busca, se houver).</summary>
@@ -120,12 +129,12 @@ public partial class SettingsView : UserControl
     /// <summary>Com texto na busca, mostra as opções que combinam de todas as abas; sem texto, só a aba escolhida.</summary>
     private void ApplyFilter(string query)
     {
+        if (IsSimple) return;
+
         var tokens = query.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Select(t => t.ToLowerInvariant()).ToArray();
-        var simple = IsSimple;
-        if (simple) tokens = [];
         var searching = tokens.Length > 0;
-        var flat = searching || simple; // mostra todas as páginas de uma vez, só os grupos com algo visível
+        SectionTitle.Text = searching ? "Search results" : (Nav.SelectedItem as ListBoxItem)?.Content?.ToString() ?? "Appearance";
         var any = false;
         for (var i = 0; i < _pages.Length; i++)
         {
@@ -138,14 +147,14 @@ public partial class SettingsView : UserControl
                 foreach (var row in group.GetLogicalDescendants().OfType<Border>().Where(b => b.Classes.Contains("srow")))
                 {
                     var hay = $"{tab} {head} {row.Tag}";
-                    var ok = tokens.All(t => hay.Contains(t, StringComparison.Ordinal)) && (!simple || row.Classes.Contains("core"));
+                    var ok = tokens.All(t => hay.Contains(t, StringComparison.Ordinal));
                     row.IsVisible = ok;
                     if (ok) shown++;
                 }
-                group.IsVisible = !flat || shown > 0;
+                group.IsVisible = !searching || shown > 0;
                 pageShown += shown;
             }
-            _pages[i].IsVisible = flat ? pageShown > 0 : i == Math.Max(0, Nav.SelectedIndex);
+            _pages[i].IsVisible = searching ? pageShown > 0 : i == Math.Max(0, Nav.SelectedIndex);
             any |= pageShown > 0;
         }
         NoResults.IsVisible = searching && !any;
@@ -155,7 +164,11 @@ public partial class SettingsView : UserControl
     // ---------- Appearance ----------
 
     private bool _appearanceWired;
-    private readonly List<(string Name, Border Tile)> _tiles = new();
+    private sealed record ThemeTile(string Name, Border Card, Border Preview,
+        TextBlock Label, Border Check, Border NavSurface, Border TopSurface, Border SampleLine, Border AccentSample,
+        RadioButton Option, Border Swatch, string? Background, string? Accent);
+
+    private readonly List<ThemeTile> _tiles = new();
     private bool _syncingColors;
     private Action? _refreshAppearance;
 
@@ -172,18 +185,25 @@ public partial class SettingsView : UserControl
         {
             var accent = (IBrush)this.FindResource("Accent")!;
             var line = (IBrush)this.FindResource("LineStrong")!;
-            // simples: anel claro só na escolhida; detalhado: borda de destaque na escolhida, linha nas outras
-            var ring = IsSimple ? (IBrush)this.FindResource("Text")! : accent;
-            var off = IsSimple ? Brushes.Transparent : line;
-            foreach (var (name, tile) in _tiles) tile.BorderBrush = name == st.ThemeName ? ring : off;
-            CustomPanel.IsVisible = st.ThemeName == ThemeManager.Custom;
-            var (bg, ac) = ThemeManager.Resolve(st);
-            if (_tiles.FirstOrDefault(t => t.Name == ThemeManager.Custom).Tile is { } ct)
+            foreach (var tile in _tiles)
             {
-                if (!IsSimple) ct.Background = new SolidColorBrush(bg);
-                if (ct.Child is Avalonia.Controls.Shapes.Ellipse dot) dot.Fill = new SolidColorBrush(ac);
+                var selected = tile.Name == st.ThemeName;
+                tile.Option.IsChecked = selected;
+                tile.Card.BorderBrush = selected ? accent : line;
+                tile.Card.BorderThickness = new Avalonia.Thickness(selected ? 2 : 1);
+                tile.Label.Foreground = selected ? accent : (IBrush)this.FindResource("Muted")!;
+                tile.Check.IsVisible = selected;
+                var previewBg = tile.Name == ThemeManager.Custom
+                    ? ThemeManager.TryParse(st.CustomBackground) ?? Color.Parse("#131315")
+                    : ThemeManager.TryParse(tile.Background) ?? Color.Parse("#131315");
+                var previewAccent = tile.Name == ThemeManager.Custom
+                    ? ThemeManager.TryParse(st.CustomAccent) ?? Color.Parse("#6C8CFF")
+                    : ThemeManager.TryParse(tile.Accent) ?? Color.Parse("#6C8CFF");
+                ApplyPreviewColors(tile, previewBg, previewAccent);
             }
-            ImageNote.Text = st.HasBackgroundImage ? "Image set. Use the sliders to balance beauty and readability." : "PNG, JPG, BMP or WebP, up to 25 MB.";
+            CustomPanel.IsVisible = st.ThemeName == ThemeManager.Custom;
+            CustomDivider.IsVisible = !IsSimple && st.ThemeName == ThemeManager.Custom;
+            ImageNote.Text = st.HasBackgroundImage ? "Adjust readability and blur below." : "PNG, JPG, BMP or WebP, up to 25 MB.";
         }
         _refreshAppearance = Refresh;
 
@@ -229,24 +249,67 @@ public partial class SettingsView : UserControl
         foreach (var box in new[] { CustomBgBox, CustomAccentBox })
             box.TextChanged += (_, _) => { if (!fromPad && padTarget == box && ThemeManager.TryParse(box.Text) is { } c) Pad.SetColor(c); };
 
+        void ShowImageError(string? message)
+        {
+            ImageError.Text = message;
+            ImageError.IsVisible = message is not null;
+        }
+
+        void SetImage(string? name)
+        {
+            st.BackgroundImage = name;
+            if (vm.FlushSettings()) ThemeManager.CleanOldImages(name);
+        }
+
         ChooseImageBtn.Click += async (_, _) =>
         {
-            if (TopLevel.GetTopLevel(this)?.StorageProvider is not { } storage) return;
-            var files = await storage.OpenFilePickerAsync(new Avalonia.Platform.Storage.FilePickerOpenOptions
+            ShowImageError(null);
+            ImageActions.IsEnabled = false;
+            try
             {
-                Title = "Choose a background image",
-                AllowMultiple = false,
-                FileTypeFilter = [new Avalonia.Platform.Storage.FilePickerFileType("Images") { Patterns = ["*.png", "*.jpg", "*.jpeg", "*.bmp", "*.webp"] }],
-            });
-            if (files.Count == 0) return;
-            var path = files[0].TryGetLocalPath();
-            if (path is null) { ImageNote.Text = "Couldn't open that image."; return; }
-            var name = ThemeManager.ImportImage(path, out var error);
-            if (name is null) { ImageNote.Text = error ?? "Couldn't open that image."; return; }
-            st.BackgroundImage = name;
-            ThemeManager.CleanOldImages(name);
+                if (TopLevel.GetTopLevel(this)?.StorageProvider is not { CanOpen: true } storage)
+                {
+                    ShowImageError("The file picker is unavailable.");
+                    return;
+                }
+
+                var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
+                {
+                    Title = "Choose a background image",
+                    AllowMultiple = false,
+                    FileTypeFilter = [new FilePickerFileType("Images") { Patterns = ["*.png", "*.jpg", "*.jpeg", "*.bmp", "*.webp"] }],
+                });
+                if (files.Count == 0) return;
+                using var file = files[0];
+                if (file.TryGetLocalPath() is not { } path)
+                {
+                    ShowImageError("Choose an image stored on this PC.");
+                    return;
+                }
+
+                var (name, error) = await Task.Run(() =>
+                {
+                    var imported = ThemeManager.ImportImage(path, out var importError);
+                    return (imported, importError);
+                });
+                if (name is not null) SetImage(name);
+                else ShowImageError(error ?? "Couldn't open that image.");
+            }
+            catch (Exception ex)
+            {
+                CrashLog.Write("background image picker", ex);
+                ShowImageError("Couldn't choose a background image.");
+            }
+            finally
+            {
+                ImageActions.IsEnabled = true;
+            }
         };
-        RemoveImageBtn.Click += (_, _) => { st.BackgroundImage = null; ThemeManager.CleanOldImages(null); };
+        RemoveImageBtn.Click += (_, _) =>
+        {
+            ShowImageError(null);
+            SetImage(null);
+        };
 
         st.PropertyChanged += (_, _) => Refresh();
         Refresh();
@@ -261,29 +324,121 @@ public partial class SettingsView : UserControl
 
     private void AddSwatch(ViewModels.MainViewModel vm, string name, string? bg, string? accent)
     {
-        var tile = new Border
+        var previewBg = ThemeManager.TryParse(bg) ?? Color.Parse("#131315");
+        var previewAccent = ThemeManager.TryParse(accent) ?? Color.Parse("#6C8CFF");
+        var nav = new Border { Background = new SolidColorBrush(Blend(previewBg, Colors.White, 0.075)), CornerRadius = new Avalonia.CornerRadius(6, 0, 0, 6) };
+        var top = new Border { Background = new SolidColorBrush(Blend(previewBg, Colors.White, 0.055)), CornerRadius = new Avalonia.CornerRadius(0, 6, 0, 0) };
+        var sampleLine = new Border { Height = 4, Width = 34, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left,
+            CornerRadius = new Avalonia.CornerRadius(2), Background = new SolidColorBrush(Blend(previewBg, Colors.White, 0.42)) };
+        var accentSample = new Border { Height = 8, Width = 24, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left,
+            CornerRadius = new Avalonia.CornerRadius(3), Background = new SolidColorBrush(previewAccent) };
+        var mini = new Grid
         {
-            Width = 64, Height = 40, CornerRadius = new Avalonia.CornerRadius(8), BorderThickness = new Avalonia.Thickness(2),
-            Background = new SolidColorBrush(Color.Parse(bg ?? "#131315")),
-            Child = new Avalonia.Controls.Shapes.Ellipse
-            {
-                Width = 14, Height = 14, Fill = new SolidColorBrush(Color.Parse(accent ?? "#6C8CFF")),
-                HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
-            },
+            ColumnDefinitions = new ColumnDefinitions { new(new GridLength(22, GridUnitType.Pixel)), new(new GridLength(1, GridUnitType.Star)) },
+            RowDefinitions = new RowDefinitions { new(new GridLength(14, GridUnitType.Pixel)), new(new GridLength(1, GridUnitType.Star)) },
+        };
+        Grid.SetRowSpan(nav, 2);
+        mini.Children.Add(nav);
+        Grid.SetColumn(top, 1);
+        mini.Children.Add(top);
+        var sample = new StackPanel { Spacing = 5, Margin = new Avalonia.Thickness(7, 5, 6, 4), VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
+        sample.Children.Add(sampleLine);
+        sample.Children.Add(new Border { Height = 3, Width = 54, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left,
+            CornerRadius = new Avalonia.CornerRadius(2), Background = new SolidColorBrush(Blend(previewBg, Colors.White, 0.22)) });
+        sample.Children.Add(accentSample);
+        Grid.SetColumn(sample, 1);
+        Grid.SetRow(sample, 1);
+        mini.Children.Add(sample);
+        var check = new Border
+        {
+            Width = 18, Height = 18, CornerRadius = new Avalonia.CornerRadius(9), Background = new SolidColorBrush(previewAccent),
+            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Top,
+            Margin = new Avalonia.Thickness(4), IsVisible = false,
+            Child = new TextBlock { Text = "✓", FontSize = 11, FontWeight = Avalonia.Media.FontWeight.Bold,
+                Foreground = new SolidColorBrush(ContrastColor(previewAccent)), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center,
+                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center, TextAlignment = Avalonia.Media.TextAlignment.Center },
+        };
+        var preview = new Border
+        {
+            Width = 148, Height = 62, CornerRadius = new Avalonia.CornerRadius(7), BorderThickness = new Avalonia.Thickness(1),
+            BorderBrush = new SolidColorBrush(Blend(previewBg, Colors.White, 0.13)), Background = new SolidColorBrush(previewBg),
+            Child = new Grid { Children = { mini, check } },
         };
         var label = new TextBlock
         {
-            Text = name, FontSize = 11.5, Classes = { "muted" }, Margin = new Avalonia.Thickness(0, 6, 0, 0),
+            Text = name, FontSize = 12, FontWeight = Avalonia.Media.FontWeight.SemiBold, Classes = { "muted" }, Margin = new Avalonia.Thickness(1, 7, 0, 0),
             HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center,
+        };
+        var card = new Border
+        {
+            Width = 164, Height = 116, CornerRadius = new Avalonia.CornerRadius(10), BorderThickness = new Avalonia.Thickness(1),
+            BorderBrush = new SolidColorBrush(Color.Parse("#303035")), Background = (IBrush)this.FindResource("Lift")!, Padding = new Avalonia.Thickness(7),
+            Child = new StackPanel { Spacing = 0, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center, Children = { preview, label } },
         };
         var btn = new Button
         {
-            Classes = { "ghost" }, Padding = new Avalonia.Thickness(5), Margin = new Avalonia.Thickness(0, 0, 6, 6),
-            Content = new StackPanel { Children = { tile, label } },
+            Classes = { "ghost", "theme-card" }, Width = 164, Height = 116, Padding = new Avalonia.Thickness(0), Margin = new Avalonia.Thickness(0, 0, 8, 8),
+            CornerRadius = new Avalonia.CornerRadius(10), Content = card,
         };
+        AutomationProperties.SetName(btn, $"{name} color theme");
         btn.Click += (_, _) => vm.Settings.ThemeName = name;
-        _tiles.Add((name, tile));
         ThemeSwatches.Children.Add(btn);
+
+        var swatch = new Border
+        {
+            Width = 13, Height = 13, CornerRadius = new Avalonia.CornerRadius(3),
+            VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center
+        };
+        var option = new RadioButton
+        {
+            GroupName = "simpleThemes",
+            Theme = (Avalonia.Styling.ControlTheme)this.FindResource("SimpleThemeChoice")!,
+            Content = new StackPanel
+            {
+                Orientation = Avalonia.Layout.Orientation.Horizontal,
+                Spacing = 7,
+                Children =
+                {
+                    swatch,
+                    new TextBlock { Text = name, FontSize = 12, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center }
+                }
+            }
+        };
+        AutomationProperties.SetName(option, $"{name} color theme");
+        option.Click += (_, _) => vm.Settings.ThemeName = name;
+        SimpleThemeChoices.Children.Add(option);
+        _tiles.Add(new ThemeTile(name, card, preview, label, check, nav, top, sampleLine, accentSample, option, swatch, bg, accent));
+    }
+
+    private static Color Blend(Color baseColor, Color tint, double amount) => Color.FromRgb(
+        (byte)Math.Clamp(baseColor.R + (tint.R - baseColor.R) * amount, 0, 255),
+        (byte)Math.Clamp(baseColor.G + (tint.G - baseColor.G) * amount, 0, 255),
+        (byte)Math.Clamp(baseColor.B + (tint.B - baseColor.B) * amount, 0, 255));
+
+    private static void ApplyPreviewColors(ThemeTile tile, Color bg, Color accent)
+    {
+        tile.Preview.Background = new SolidColorBrush(bg);
+        tile.Preview.BorderBrush = new SolidColorBrush(Blend(bg, Colors.White, 0.13));
+        tile.NavSurface.Background = new SolidColorBrush(Blend(bg, Colors.White, 0.075));
+        tile.TopSurface.Background = new SolidColorBrush(Blend(bg, Colors.White, 0.055));
+        tile.SampleLine.Background = new SolidColorBrush(Blend(bg, Colors.White, 0.42));
+        tile.AccentSample.Background = new SolidColorBrush(accent);
+        tile.Swatch.Background = tile.AccentSample.Background;
+        if (tile.Check.Child is TextBlock checkmark)
+            checkmark.Foreground = new SolidColorBrush(ContrastColor(accent));
+        tile.Check.Background = new SolidColorBrush(accent);
+    }
+
+    private static Color ContrastColor(Color color)
+    {
+        static double Linear(byte channel)
+        {
+            var value = channel / 255d;
+            return value <= 0.04045 ? value / 12.92 : Math.Pow((value + 0.055) / 1.055, 2.4);
+        }
+
+        var luminance = 0.2126 * Linear(color.R) + 0.7152 * Linear(color.G) + 0.0722 * Linear(color.B);
+        return luminance > 0.42 ? Color.Parse("#0E0E10") : Color.Parse("#F5F5F7");
     }
 
     private bool _layoutWired;
@@ -298,24 +453,37 @@ public partial class SettingsView : UserControl
         async void Pick(bool simple)
         {
             if (simple == vm.Settings.SimpleLayout) return;
-            var ok = await ConfirmRestart(simple ? "Simple" : "Detailed");
-            if (!ok) { Sync(); return; }
-            vm.Settings.SimpleLayout = simple;
-            vm.FlushSettings();
-            vm.SaveSession();
-            if (!Updates.UpdateService.StartNewVersion(verify: false)) { vm.ShowToast("Couldn't restart: reopen the app manually"); return; }
-            // fecha na hora: some com as janelas primeiro e encerra o processo sem esperar nada
-            if (Avalonia.Application.Current?.ApplicationLifetime is Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime d)
-            {
-                foreach (var w in d.Windows.ToList()) w.Hide();
-                Environment.Exit(0);
-            }
+            var layout = simple ? "Simple" : "Detailed";
+            var ok = await ConfirmAndRestart(vm, $"Switch to {layout} layout?", "Lazuli needs to restart to change the layout. Your tabs are saved.",
+                () => vm.Settings.SimpleLayout = simple);
+            if (!ok) Sync();
         }
         SimpleRadio.Click += (_, _) => Pick(true);
         DetailedRadio.Click += (_, _) => Pick(false);
     }
 
-    private Task<bool> ConfirmRestart(string layout)
+    /// <summary>
+    /// Pergunta, aplica a mudança, salva e reinicia o app (layout e backend só valem ao abrir). false = o usuário cancelou ou o reinício falhou
+    /// (nesse caso a mudança já ficou salva e vale na próxima abertura). Quando devolve true o processo está saindo.
+    /// </summary>
+    private async Task<bool> ConfirmAndRestart(ViewModels.MainViewModel vm, string title, string message, Action apply)
+    {
+        if (!await ConfirmRestart(title, message)) return false;
+        if (!vm.Settings.RestoreTabs && !await vm.ConfirmExitAsync()) return false;
+        apply();
+        if (!vm.FlushSettings() || !vm.SaveSession())
+        { vm.ShowToast("Couldn't save your data. Restart was cancelled."); return false; }
+        if (!Updates.UpdateService.StartNewVersion(verify: false)) { vm.ShowToast("Couldn't restart: reopen the app manually"); return false; }
+        // fecha na hora: some com as janelas primeiro e encerra o processo sem esperar nada
+        if (Avalonia.Application.Current?.ApplicationLifetime is Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime d)
+        {
+            foreach (var w in d.Windows.ToList()) w.Hide();
+            Environment.Exit(0);
+        }
+        return true;
+    }
+
+    private Task<bool> ConfirmRestart(string title, string message)
     {
         var dlg = new Window
         {
@@ -332,8 +500,8 @@ public partial class SettingsView : UserControl
             Margin = new Avalonia.Thickness(22), Spacing = 6,
             Children =
             {
-                new TextBlock { Text = $"Switch to {layout} layout?", FontSize = 15, FontWeight = Avalonia.Media.FontWeight.SemiBold },
-                new TextBlock { Text = "Lazuli needs to restart to change the layout. Your tabs are saved.", TextWrapping = Avalonia.Media.TextWrapping.Wrap, Classes = { "muted" } },
+                new TextBlock { Text = title, FontSize = 15, FontWeight = Avalonia.Media.FontWeight.SemiBold, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
+                new TextBlock { Text = message, TextWrapping = Avalonia.Media.TextWrapping.Wrap, Classes = { "muted" } },
                 new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right, Spacing = 8, Margin = new Avalonia.Thickness(0, 18, 0, 0), Children = { cancel, restart } },
             },
         };
@@ -349,16 +517,34 @@ public partial class SettingsView : UserControl
     {
         if (_backendWired || DataContext is not ViewModels.MainViewModel vm) return;
         _backendWired = true;
-        var current = vm.Settings.BackendId;
-        var items = new List<(string? Id, string Text)> { (null, "Auto"), (Contracts.BackendInfo.DemoId, "Demo") };
+        // "demo" não é mais uma opção do usuário (sobra de versões antigas vale como Auto)
+        var current = vm.Settings.BackendId == Contracts.BackendInfo.DemoId ? null : vm.Settings.BackendId;
+        var items = new List<(string? Id, string Text)> { (null, "Auto") };
         items.AddRange(Backends.BackendHost.Discovery.Backends.Select(e => ((string?)e.Manifest.Id, e.Manifest.DisplayName)));
         if (current is not null && items.All(i => i.Id != current)) items.Add((current, $"{current} (not found)"));
 
         BackendCombo.ItemsSource = items.Select(i => new ComboBoxItem { Content = i.Text, Tag = i.Id }).ToList();
         BackendCombo.SelectedIndex = items.FindIndex(i => i.Id == current);
-        BackendCombo.SelectionChanged += (_, _) =>
+        var reverting = false; // evita que desfazer a seleção (cancelou) dispare outra pergunta
+        BackendCombo.SelectionChanged += async (_, _) =>
         {
-            if (BackendCombo.SelectedItem is ComboBoxItem { } it) vm.Settings.BackendId = it.Tag as string;
+            if (reverting || BackendCombo.SelectedItem is not ComboBoxItem it) return;
+            var id = it.Tag as string;
+            if (id == vm.Settings.BackendId) return;
+            var name = it.Content?.ToString() ?? "this backend";
+            var admin = id is not null && Backends.BackendHost.Discovery.Backends.FirstOrDefault(e => e.Manifest.Id == id)?.Manifest.RequiresAdmin == true;
+            var message = "Lazuli needs to restart to load the backend. Your tabs are saved."
+                + (admin ? " This backend needs administrator rights, so Windows will ask for permission." : "")
+                + (id is null ? " With \"Auto\", Lazuli uses the most stable backend that loads (Solara, then Madium, then Xeno)." : "");
+            var ok = await ConfirmAndRestart(vm, id is null ? "Switch to Auto?" : $"Switch to {name}?", message,
+                () => vm.Settings.BackendId = id);
+            if (!ok)
+            {
+                reverting = true;
+                BackendCombo.SelectedIndex = items.FindIndex(i => i.Id == vm.Settings.BackendId);
+                reverting = false;
+            }
         };
     }
+
 }

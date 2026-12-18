@@ -20,7 +20,7 @@ public enum UpdateOutcome
 /// Janela de atualização: oferece, baixa com progresso, instala e reinicia. Obrigatória = sem "Depois".
 /// Estados: Offer → Downloading → Installing → (reinicia) · Error (tentar de novo ou seguir).
 /// </summary>
-public partial class UpdateWindow : Window
+internal partial class UpdateWindow : Window
 {
     private enum Stage { Offer, Downloading, Installing, Error }
 
@@ -117,6 +117,7 @@ public partial class UpdateWindow : Window
             return;
         }
 
+        _cts?.Dispose();
         _cts = new CancellationTokenSource();
         SetStage(Stage.Downloading);
         SetProgress("Conectando…", 0, indeterminate: true);
@@ -145,8 +146,9 @@ public partial class UpdateWindow : Window
         {
             await Task.Run(() => UpdateService.Install(zip));
         }
-        catch (UpdateException ex) { SetStage(Stage.Error, ex.Message + " Nothing was changed."); return; }
-        catch (Exception ex) { SetStage(Stage.Error, "Unexpected install error: " + ex.Message + " Nothing was changed."); return; }
+        catch (UpdateException ex) { CrashLog.Write("update installation", ex); SetStage(Stage.Error, ex.Message); return; }
+        catch (Exception ex) { CrashLog.Write("update installation", ex); SetStage(Stage.Error, "Unexpected install error: " + ex.Message + " Check the installation before restarting."); return; }
+        finally { try { File.Delete(zip); } catch { } }
 
         SetProgress("Restarting…", 100, indeterminate: false);
         await Task.Delay(350); // dá tempo de ver o 100%

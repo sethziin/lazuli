@@ -70,7 +70,7 @@ internal static class TaskbarBadge
             ctx.DrawEllipse(new SolidColorBrush(color), null, new Point(r, r), r - ring, r - ring);
         }
         using var ms = new MemoryStream();
-        rt.Save(ms);
+        rt.Save(ms, PngBitmapEncoderOptions.Default);
         return ms.ToArray();
     }
 }

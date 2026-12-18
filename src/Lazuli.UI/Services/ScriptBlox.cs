@@ -72,10 +72,12 @@ public static class ScriptBlox
         string text;
         try
         {
-            using var resp = await Http.GetAsync(q.BuildUrl(), ct);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(20));
+            using var resp = await Http.GetAsync(q.BuildUrl(), HttpCompletionOption.ResponseHeadersRead, timeout.Token);
             if (resp.StatusCode == HttpStatusCode.TooManyRequests)
                 throw new SbException("Too many requests. Wait a few seconds and try again.");
-            text = await resp.Content.ReadAsStringAsync(ct);
+            text = await BoundedHttp.ReadTextAsync(resp.Content, 8 * 1024 * 1024, timeout.Token);
             if (!resp.IsSuccessStatusCode)
                 throw new SbException(ApiMessage(text) ?? $"ScriptBlox returned an error ({(int)resp.StatusCode}).");
         }
@@ -87,6 +89,7 @@ public static class ScriptBlox
         {
             throw new SbException("Can't reach ScriptBlox. Check your internet connection.");
         }
+        catch (IOException) { throw new SbException("ScriptBlox returned an incomplete or oversized response. Try again later."); }
 
         try
         {
@@ -100,7 +103,7 @@ public static class ScriptBlox
             var total = result.TryGetProperty("totalPages", out var tp) && tp.TryGetInt32(out var t) ? t : 1;
             return new SbPage(items, q.Page, Math.Max(1, total));
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException or OverflowException)
         {
             throw new SbException("Unexpected answer from ScriptBlox.");
         }
@@ -166,19 +169,22 @@ public static class ScriptBlox
         if (uri is null) return null;
         var dir = Path.Combine(Storage.CacheDir, "hub");
         var file = Path.Combine(dir, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(uri.AbsoluteUri)))[..24] + ".img");
+        var tmp = file + "." + Guid.NewGuid().ToString("N") + ".part";
         try
         {
             if (File.Exists(file) && new FileInfo(file).Length > 0) return file;
             await ImageGate.WaitAsync(ct);
             try
             {
+                if (File.Exists(file) && new FileInfo(file).Length > 0) return file;
                 Directory.CreateDirectory(dir);
-                using var resp = await Http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, ct);
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(TimeSpan.FromSeconds(20));
+                using var resp = await Http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
                 if (!resp.IsSuccessStatusCode) return null;
                 if (resp.Content.Headers.ContentLength is > 3_000_000) return null; // miniatura enorme: ignora
-                var bytes = await resp.Content.ReadAsByteArrayAsync(ct);
+                var bytes = await BoundedHttp.ReadBytesAsync(resp.Content, 3_000_000, timeout.Token);
                 if (bytes.Length is 0 or > 3_000_000) return null;
-                var tmp = file + ".part";
                 await File.WriteAllBytesAsync(tmp, bytes, ct);
                 File.Move(tmp, file, true);
                 TrimCache(dir);
@@ -187,6 +193,7 @@ public static class ScriptBlox
             finally { ImageGate.Release(); }
         }
         catch { return null; }
+        finally { try { File.Delete(tmp); } catch { } }
     }
 
     /// <summary>Mantém o cache de miniaturas em ~60 MB apagando as mais antigas.</summary>

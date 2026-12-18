@@ -180,7 +180,16 @@ public static class BackendTests
         Check("escolha: sem id e sem backends = demonstração", BackendHost.Pick(null, none, warn) is null && warn.Count == 0);
         Check("escolha: sem id e 1 backend = esse backend", BackendHost.Pick(null, d1, warn)?.Manifest.Id == "fixture");
         var two = new BackendDiscovery([okEntry, okEntry with { Manifest = okEntry.Manifest with { Id = "outro" } }], []);
-        Check("escolha: sem id e 2 backends = demonstração (não adivinha)", BackendHost.Pick(null, two, warn) is null && warn.Count == 0);
+        var warnTwo = new List<string>();
+        Check("escolha: sem id e 2 backends = demonstração (não adivinha), com aviso que diz o que fazer",
+            BackendHost.Pick(null, two, warnTwo) is null && warnTwo.Count == 1 && warnTwo[0].Contains("fixture") && warnTwo[0].Contains("outro") && warnTwo[0].Contains("Settings"));
+        BackendEntry Named(string id) => okEntry with { Manifest = okEntry.Manifest with { Id = id } };
+        string? Default(params string[] ids) { var w = new List<string>(); var r = BackendHost.Pick(null, new BackendDiscovery(ids.Select(Named).ToList(), []), w)?.Manifest.Id; return w.Count == 0 ? r : "AVISO:" + r; }
+        Check("escolha: vários sem id seguem a ordem solara > madium > xeno, sem aviso (quem atualiza do Solara continua nele)",
+            Default("xeno", "madium", "solara") == "solara" && Default("xeno", "madium") == "madium" && Default("madium", "solara") == "solara" && Default("xeno", "solara") == "solara");
+        Check("escolha: o Xeno (pede administrador) só é padrão quando é a única opção conhecida", Default("xeno", "outro") == "xeno" && Default("outro", "fixture") == "AVISO:");
+        Check("auto: ordem solara > madium > xeno > desconhecidos (o que pede administrador fica para o fim)",
+            string.Join(",", BackendHost.AutoOrder(new BackendDiscovery(new[] { "xeno", "fixture", "madium", "solara" }.Select(Named).ToList(), [])).Select(e => e.Manifest.Id)) == "solara,madium,xeno,fixture");
         Check("escolha: 'demo' = demonstração, sem aviso", BackendHost.Pick("demo", d1, warn) is null && warn.Count == 0);
         Check("escolha: id explícito vence", BackendHost.Pick("outro", two, warn)?.Manifest.Id == "outro");
         Check("escolha: id que não existe = demonstração com aviso", BackendHost.Pick("sumiu", d1, warn) is null && warn.Count == 1 && warn[0].Contains("sumiu"));
@@ -235,6 +244,100 @@ public static class BackendTests
             table.All(t => ElevationGate.ShouldRelaunch(t.Item1, t.Item2, t.Item3) == t.Item4));
         Check("elevação: IsAdmin não lança exceção", Throws(() => ElevationGate.IsAdmin()) is null);
 
+        // ---------- versão do alvo indicada pelo backend (pasta externa) ----------
+        // backend antigo (que não conhece os membros novos do contrato) cai nos padrões: baixa a versão oficial, sem pasta própria
+        Check("contrato: padrões seguros para backends que não declaram versão", session.FindTargetInstall("version-0123456789abcdef") is null && session.CanDownloadTargetVersion && session.TargetVersionHelp is null);
+        var cleanDir = Path.Combine(work, "pasta-limpa"); Directory.CreateDirectory(cleanDir);
+        var patchedDir = Path.Combine(work, "pasta-patchada"); Directory.CreateDirectory(patchedDir); File.WriteAllText(Path.Combine(patchedDir, "RobloxPlayerBeta_old.dll"), "x");
+        var madiumDir = Path.Combine(work, "pasta-madium"); Directory.CreateDirectory(madiumDir); File.WriteAllText(Path.Combine(madiumDir, "Madium.dll"), "x");
+        Check("contrato: pasta oficial serve, pasta patchada por outro (RobloxPlayerBeta_old.dll ou Madium.dll) não serve ao backend padrão",
+            session.IsTargetInstallReady(cleanDir) && !session.IsTargetInstallReady(patchedDir) && !session.IsTargetInstallReady(madiumDir));
+        const string ver = "version-0123456789abcdef";
+        var verRoot = Path.Combine(work, "versions"); var allowed = new[] { verRoot };
+        string MakeInstall(string parent, string name, bool exe = true)
+        {
+            var d = Path.Combine(parent, name); Directory.CreateDirectory(d);
+            if (exe) File.WriteAllText(Path.Combine(d, RobloxDeployer.PlayerExe), "x");
+            return d;
+        }
+        var okDir = MakeInstall(verRoot, ver);
+        Check("pasta do backend: aceita a versão certa dentro de uma raiz permitida", RobloxDeployer.IsSafeInstallDir(okDir, ver, allowed));
+        Check("pasta do backend: recusa nome de pasta diferente da versão", !RobloxDeployer.IsSafeInstallDir(MakeInstall(verRoot, "version-fedcba9876543210"), ver, allowed));
+        Check("pasta do backend: recusa raiz não permitida", !RobloxDeployer.IsSafeInstallDir(MakeInstall(Path.Combine(work, "outra"), ver), ver, allowed));
+        Check("pasta do backend: recusa '..' escapando da raiz", !RobloxDeployer.IsSafeInstallDir(Path.Combine(verRoot, "..", "outra", ver), ver, allowed));
+        Check("pasta do backend: recusa pasta sem o RobloxPlayerBeta.exe", !RobloxDeployer.IsSafeInstallDir(MakeInstall(Path.Combine(work, "vazia-pai"), ver, exe: false), ver, [Path.Combine(work, "vazia-pai")]));
+        Check("pasta do backend: recusa versão inválida, null e vazio", !RobloxDeployer.IsSafeInstallDir(okDir, "../x", allowed) && !RobloxDeployer.IsSafeInstallDir(null, ver, allowed) && !RobloxDeployer.IsSafeInstallDir("", ver, allowed));
+        Check("pasta do backend: aceita só a pasta de instalação padrão como padrão (a nossa temporária não está nela)", !RobloxDeployer.IsSafeInstallDir(okDir, ver));
+
+        // ---------- informações de versão (só para mostrar): Roblox LIVE e rastreador weao.xyz ----------
+        Check("intel: versão LIVE do Roblox (resposta real)", Services.RobloxIntel.ParseLive("{\"version\":\"0.748.0.7481526\",\"clientVersionUpload\":\"version-2c6fd5e09aaf4cfa\",\"bootstrapperVersion\":\"\"}") == "version-2c6fd5e09aaf4cfa");
+        Check("intel: versão LIVE inválida/ausente = null", Services.RobloxIntel.ParseLive("{\"clientVersionUpload\":\"../../x\"}") is null && Services.RobloxIntel.ParseLive("{}") is null && Services.RobloxIntel.ParseLive("[") is null && Services.RobloxIntel.ParseLive(null) is null);
+        const string trackerJson = "[{\"title\":\"Potassium\",\"version\":\"1.0\",\"platform\":\"Windows\"},{\"title\":\"Madium\",\"version\":\"3.0.0\",\"updatedDate\":\"11/25/2026 at 1:55 PM UTC\",\"rbxversion\":\"version-2C6FD5E09AAF4CFA\",\"updateStatus\":true,\"platform\":\"Windows\"},"
+            + "{\"title\":\"Xeno\",\"version\":\"1.3.65\",\"rbxversion\":\"nao-e-versao\",\"updateStatus\":false,\"platform\":\"Windows\"},{\"title\":\"Solara\",\"version\":\"<script>\",\"platform\":\"Windows\"},{\"title\":\"Mac\",\"version\":\"1.0\",\"platform\":\"Mac\"}]";
+        Check("intel: rastreador acha o executor pelo nome e valida os campos",
+            Services.RobloxIntel.ParseTracker(trackerJson, "madium") is { Version: "3.0.0", RobloxVersion: "version-2c6fd5e09aaf4cfa", Updated: true });
+        Check("intel: rastreador descarta rbxversion inválida mas mantém o resto", Services.RobloxIntel.ParseTracker(trackerJson, "Xeno") is { Version: "1.3.65", RobloxVersion: null, Updated: false });
+        Check("intel: rastreador recusa versão com texto perigoso, executor ausente, outra plataforma e JSON quebrado",
+            Services.RobloxIntel.ParseTracker(trackerJson, "Solara") is null && Services.RobloxIntel.ParseTracker(trackerJson, "Velocity") is null
+            && Services.RobloxIntel.ParseTracker(trackerJson, "Mac") is null && Services.RobloxIntel.ParseTracker("{{", "Xeno") is null && Services.RobloxIntel.ParseTracker("{\"a\":1}", "Xeno") is null);
+
+        // ---------- Auto-execute: pasta Autoexec ----------
+        var aeDir = Path.Combine(work, "autoexec"); Directory.CreateDirectory(aeDir);
+        File.WriteAllText(Path.Combine(aeDir, "b-second.lua"), "print('2')");
+        File.WriteAllText(Path.Combine(aeDir, "A-first.luau"), "print('1')");
+        File.WriteAllText(Path.Combine(aeDir, "c-third.txt"), "print('3')");
+        File.WriteAllText(Path.Combine(aeDir, "ignored.exe"), "x");
+        File.WriteAllText(Path.Combine(aeDir, "empty.lua"), "");
+        File.WriteAllBytes(Path.Combine(aeDir, "huge.lua"), new byte[(int)Services.AutoExecStore.MaxBytes + 10]);
+        Directory.CreateDirectory(Path.Combine(aeDir, "sub")); File.WriteAllText(Path.Combine(aeDir, "sub", "nested.lua"), "x");
+        Check("autoexec: lista só .lua/.luau/.txt do nível de cima, sem vazios nem grandes, em ordem alfabética",
+            string.Join(",", Services.AutoExecStore.List(aeDir).Select(f => f.Name)) == "A-first.luau,b-second.lua,c-third.txt");
+        Check("autoexec: pasta inexistente = lista vazia", Services.AutoExecStore.List(Path.Combine(work, "nao-existe")).Count == 0);
+        File.WriteAllBytes(Path.Combine(aeDir, "bom-bom.lua"), [0xEF, 0xBB, 0xBF, (byte)'o', (byte)'k']);
+        File.WriteAllBytes(Path.Combine(aeDir, "ruim.lua"), [0xFF, 0xFE, 0x00, 0x80, 0x81]);
+        Check("autoexec: lê UTF-8 (tirando o BOM) e recusa bytes inválidos com o motivo",
+            Services.AutoExecStore.Read(Path.Combine(aeDir, "bom-bom.lua"), out _) == "ok"
+            && Services.AutoExecStore.Read(Path.Combine(aeDir, "ruim.lua"), out var badErr) is null && badErr!.Contains("UTF-8")
+            && Services.AutoExecStore.Read(Path.Combine(aeDir, "sumiu.lua"), out var goneErr) is null && goneErr is not null);
+        File.Delete(Path.Combine(aeDir, "bom-bom.lua")); File.Delete(Path.Combine(aeDir, "ruim.lua"));
+
+        var rec = new RecordingSession();
+        var vmAe = new MainViewModel(new MockScriptLibrary(), rec, new AppSettings { RestoreTabs = false }) { PersistenceEnabled = false, AutoExecFolder = aeDir };
+        vmAe.IsAttached = true;
+        await vmAe.RunAutoExecAsync();
+        Check("autoexec: roda os scripts na ordem alfabética, em todos os clientes (pids null)", string.Join("|", rec.Ran) == "print('1')|print('2')|print('3')" && rec.Pids.All(p => p is null));
+        rec.Ran.Clear();
+        vmAe.Settings.AutoExecDisabled.Add("b-second.lua");
+        await vmAe.RunAutoExecAsync();
+        Check("autoexec: script desligado não roda", string.Join("|", rec.Ran) == "print('1')|print('3')");
+        rec.Ran.Clear(); rec.ThrowOnce = true;
+        await vmAe.RunAutoExecAsync();
+        Check("autoexec: um script que falha não impede os outros", rec.Ran.Count == 1 && rec.Ran[0] == "print('3')");
+        rec.Ran.Clear(); vmAe.Settings.AutoExecEnabled = false;
+        await vmAe.RunAutoExecAsync();
+        Check("autoexec: chave geral desligada = nada roda", rec.Ran.Count == 0);
+        vmAe.Settings.AutoExecEnabled = true; vmAe.IsAttached = false;
+        await vmAe.RunAutoExecAsync();
+        Check("autoexec: sem Attach não executa", rec.Ran.Count == 0);
+        vmAe.Settings.AutoExecDisabled.Clear();
+        typeof(MainViewModel).GetMethod("RefreshAutoExec", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(vmAe, null);
+        Check("autoexec: a página lista a pasta e HasAutoExecScripts acompanha", vmAe.AutoExecScripts.Count == 3 && vmAe.HasAutoExecScripts && !vmAe.NoAutoExecScripts);
+        vmAe.AutoExecScripts[1].Enabled = false;
+        Check("autoexec: desligar um item grava o nome nas configurações (e religar tira)", vmAe.Settings.AutoExecDisabled.SequenceEqual(["b-second.lua"]));
+        vmAe.AutoExecScripts[1].Enabled = true;
+        Check("autoexec: religar remove da lista de desligados", vmAe.Settings.AutoExecDisabled.Count == 0);
+        Check("autoexec: 'Restaurar padrões' não religa scripts nem muda a chave geral",
+            JsonSerializer.Serialize(new AppSettings()).Contains("\"AutoExecEnabled\": true") || JsonSerializer.Serialize(new AppSettings()).Contains("\"AutoExecEnabled\":true"));
+
+        // ---------- exe único: recursos "plugin/<id>/<arquivo>" ----------
+        bool Res(string n, out string id, out string f) => Services.Installer.TryParsePluginResource(n, out id, out f);
+        Check("instalador: aceita plugin/<id>/<arquivo> de cada backend", Res("plugin/solara/Lazuli.Backend.Solara.dll", out var rid, out var rf) && rid == "solara" && rf == "Lazuli.Backend.Solara.dll"
+            && Res("plugin/xeno/backend.json", out rid, out _) && rid == "xeno" && Res("plugin/madium/Lazuli.Backend.Madium.deps.json", out rid, out _) && rid == "madium");
+        Check("instalador: recusa travessia, subpastas, id inválido e prefixo errado",
+            !Res("plugin/../x/y.dll", out _, out _) && !Res("plugin/solara/../../evil.dll", out _, out _) && !Res("plugin/solara/sub/f.dll", out _, out _)
+            && !Res("plugin/Bad Id/f.dll", out _, out _) && !Res("plugin/solara/", out _, out _) && !Res("outro/solara/x", out _, out _)
+            && !Res("plugin/solara/a:b", out _, out _) && !Res("plugin/solara/a\\b", out _, out _) && !Res("plugin/solara/..", out _, out _));
+
         // ---------- o plugin Xeno de verdade (só existe no build do canal xeno) ----------
         var xenoDir = Path.Combine(AppContext.BaseDirectory, "backends");
         if (Directory.Exists(Path.Combine(xenoDir, "xeno")))
@@ -249,6 +352,28 @@ public static class BackendTests
             Check("xeno real: cria a sessão sem carregar o Xeno.dll", sx.StatusText.StartsWith("Xeno") && !sx.IsAttached);
         }
         else Console.WriteLine("SKIP  xeno real: build sem -p:Backend=xeno (sem backends\\xeno)");
+    }
+
+    /// <summary>Sessão que só registra o que foi executado (testes do Auto-execute).</summary>
+    private sealed class RecordingSession : IRunSession
+    {
+        public List<string> Ran { get; } = [];
+        public List<IReadOnlyCollection<int>?> Pids { get; } = [];
+        public bool ThrowOnce;
+        public string StatusText => "recording";
+        public bool IsAttached => true;
+#pragma warning disable CS0067
+        public event Action<LogLine>? LogReceived;
+#pragma warning restore CS0067
+        public Task<IReadOnlyList<LogLine>> AttachAsync(CancellationToken ct = default) => Task.FromResult<IReadOnlyList<LogLine>>([]);
+        public void Detach() { }
+        public Task<IReadOnlyList<LogLine>> RunAsync(string source, CancellationToken ct = default) => RunOnAsync(source, null, ct);
+        public Task<IReadOnlyList<LogLine>> RunOnAsync(string source, IReadOnlyCollection<int>? pids, CancellationToken ct = default)
+        {
+            if (ThrowOnce && source.Contains("'1'")) { ThrowOnce = false; throw new InvalidOperationException("boom"); } // o primeiro script falha
+            Ran.Add(source); Pids.Add(pids);
+            return Task.FromResult<IReadOnlyList<LogLine>>([new(DateTime.Now, LogLevel.Success, "ok")]);
+        }
     }
 }
 #endif

@@ -15,6 +15,8 @@ public sealed record ThemePreset(string Name, string Background, string Accent);
 /// </summary>
 public static class ThemeManager
 {
+    /// <summary>Experimental setting used only by the isolated Debug preview.</summary>
+    public static bool ExperimentalTransparentPreview { get; set; }
     public static readonly IReadOnlyList<ThemePreset> Presets =
     [
         new("Graphite", "#131315", "#E4E4E7"),
@@ -48,14 +50,16 @@ public static class ThemeManager
     public static event Action? BackgroundChanged;
 
     private static AppSettings? _settings;
+    private static string? _imageDirectory;
     private static string? _loadedImage;
     private static int _imageRequest;
     private static string? _failedImage;
 
-    public static void Attach(AppSettings settings)
+    public static void Attach(AppSettings settings, string? imageDirectory = null)
     {
         if (_settings is not null) _settings.PropertyChanged -= OnSettingsChanged;
         _settings = settings;
+        _imageDirectory = imageDirectory;
         settings.PropertyChanged += OnSettingsChanged;
         Apply(settings);
     }
@@ -144,6 +148,19 @@ public static class ThemeManager
         Set("AccentLine", Mix(bg, accent, 0.4));
         Set("OnAccent", Lum(accent) > 0.35 ? Color.FromRgb(0x0E, 0x0E, 0x10) : Color.FromRgb(0xF5, 0xF5, 0xF7));
 
+        if (ExperimentalTransparentPreview)
+        {
+            Set("Chrome", Color.FromArgb(150, bg.R, bg.G, bg.B));
+            Set("Panel", Color.FromArgb(136, bg.R, bg.G, bg.B));
+            Set("Editor", Color.FromArgb(112, editor.R, editor.G, editor.B));
+            Set("Lift", Color.FromArgb(54, 255, 255, 255));
+            Set("EditorSolid", Color.FromArgb(164, editor.R, editor.G, editor.B));
+            Set("Hover", Color.FromArgb(48, hover.R, hover.G, hover.B));
+            Set("Active", Color.FromArgb(86, bg.R, bg.G, bg.B));
+            Set("Line", Color.FromArgb(76, 255, 255, 255));
+            Set("LineStrong", Color.FromArgb(112, 255, 255, 255));
+        }
+
         UpdateBackgroundImage(s);
     }
 
@@ -155,7 +172,9 @@ public static class ThemeManager
 
     // ---------- imagem de fundo ----------
 
-    public static string ImagePath(string fileName) => Path.Combine(Storage.LocalRoot, fileName);
+    private static string ImageDirectory => _imageDirectory ?? Storage.LocalRoot;
+
+    public static string ImagePath(string fileName) => Path.Combine(ImageDirectory, fileName);
 
     private static void UpdateBackgroundImage(AppSettings s)
     {
@@ -163,11 +182,8 @@ public static class ThemeManager
         if (string.IsNullOrEmpty(name) || name == _failedImage)
         {
             _loadedImage = null;
-            var had = Background is not null;
-            Background = null;
+            ReplaceBackground(null);
             _imageRequest++;
-            BackgroundChanged?.Invoke();
-            if (had) { }
             return;
         }
         if (name == _loadedImage) { BackgroundChanged?.Invoke(); return; } // só o desfoque mudou
@@ -185,19 +201,28 @@ public static class ThemeManager
                 var path = ImagePath(name);
                 if (!File.Exists(path)) return null;
                 using var fs = File.OpenRead(path);
-                return Bitmap.DecodeToWidth(fs, 1920); // reduz: uma foto de 8K não precisa ficar inteira na memória
+                return ImageLoader.Decode(fs, 1920);
             }
             catch { return null; }
         }).ContinueWith(t =>
         {
             Avalonia.Threading.Dispatcher.UIThread.Post(() =>
             {
-                if (request != _imageRequest) return;
-                Background = t.Result;
+                if (request != _imageRequest) { t.Result?.Dispose(); return; }
+                ReplaceBackground(t.Result);
                 if (t.Result is null && _settings is not null) { _failedImage = name; Apply(_settings); return; } // imagem sumiu ou está corrompida
-                BackgroundChanged?.Invoke();
             });
         });
+    }
+
+    private static void ReplaceBackground(Bitmap? next)
+    {
+        var previous = Background;
+        Background = next;
+        // Subscribers replace the displayed source synchronously, before releasing the old bitmap.
+        BackgroundChanged?.Invoke();
+        if (previous is not null && !ReferenceEquals(previous, next))
+            Avalonia.Threading.Dispatcher.UIThread.Post(previous.Dispose, Avalonia.Threading.DispatcherPriority.Background);
     }
 
     /// <summary>Valida e copia a imagem escolhida para a pasta de dados (o original pode ser movido depois). Devolve o nome do arquivo.</summary>
@@ -211,11 +236,11 @@ public static class ThemeManager
             var info = new FileInfo(sourcePath);
             if (!info.Exists) { error = "That file doesn't exist anymore."; return null; }
             if (info.Length > 25L * 1024 * 1024) { error = "That image is too big (max 25 MB)."; return null; }
-            using (var test = File.OpenRead(sourcePath)) using (Bitmap.DecodeToWidth(test, 64)) { } // não é imagem de verdade → exceção
+            using (var test = File.OpenRead(sourcePath)) using (ImageLoader.Decode(test, 64)) { }
 
-            Directory.CreateDirectory(Storage.LocalRoot);
-            var name = $"background-{DateTime.UtcNow.Ticks}{ext}";
-            File.Copy(sourcePath, ImagePath(name), true);
+            Directory.CreateDirectory(ImageDirectory);
+            var name = $"background-{Guid.NewGuid():N}{ext}";
+            File.Copy(sourcePath, ImagePath(name));
             return name;
         }
         catch { error = "Couldn't open that image."; return null; }
@@ -226,7 +251,7 @@ public static class ThemeManager
     {
         try
         {
-            foreach (var f in Directory.EnumerateFiles(Storage.LocalRoot, "background-*"))
+            foreach (var f in Directory.EnumerateFiles(ImageDirectory, "background-*"))
                 if (!string.Equals(Path.GetFileName(f), keep, StringComparison.OrdinalIgnoreCase))
                     try { File.Delete(f); } catch { }
         }

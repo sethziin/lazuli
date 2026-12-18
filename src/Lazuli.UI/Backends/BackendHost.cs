@@ -26,16 +26,36 @@ public static class BackendHost
     /// <summary>Descoberta feita no início (para o seletor das Configurações).</summary>
     public static BackendDiscovery Discovery { get; private set; } = BackendDiscovery.Empty;
 
+    /// <summary>Ordem de preferência quando há vários backends e nenhum foi escolhido.</summary>
+    public static readonly string[] DefaultOrder = ["solara", "madium", "xeno"];
+
     /// <summary>Decide qual backend usar, sem carregar nada. null = demonstração.</summary>
     public static BackendEntry? Pick(string? requestedId, BackendDiscovery discovery, ICollection<string> warnings)
     {
         if (string.IsNullOrWhiteSpace(requestedId))
-            return discovery.Backends.Count == 1 ? discovery.Backends[0] : null;
+        {
+            if (discovery.Backends.Count == 1) return discovery.Backends[0];
+            if (discovery.Backends.Count > 1)
+            {
+                // vários e nenhum escolhido: usa o primeiro da ordem de preferência (sem administrador antes; o Xeno, que pede UAC, por último).
+                // Quem atualiza de um app só com Solara continua no Solara. Só backends fora da lista conhecida ficam sem palpite: demonstração, com aviso.
+                var preferred = DefaultOrder.Select(id => discovery.Backends.FirstOrDefault(e => e.Manifest.Id == id)).FirstOrDefault(e => e is not null);
+                if (preferred is not null) return preferred;
+                warnings.Add($"{discovery.Backends.Count} backends are installed ({string.Join(", ", discovery.Backends.Select(e => e.Manifest.Id))}) and none is chosen. Pick one in Settings > Backend. Using demo.");
+            }
+            return null;
+        }
         if (requestedId == BackendInfo.DemoId) return null;
         var hit = discovery.Backends.FirstOrDefault(e => e.Manifest.Id == requestedId);
         if (hit is null) warnings.Add($"Backend \"{requestedId}\" not found in backends\\. Using demo.");
         return hit;
     }
+
+    /// <summary>Ordem do modo Auto: <see cref="DefaultOrder"/> (o mais estável primeiro; o que pede administrador por último), depois os desconhecidos, na ordem das pastas.</summary>
+    public static List<BackendEntry> AutoOrder(BackendDiscovery discovery) =>
+        discovery.Backends
+            .OrderBy(e => { var i = Array.IndexOf(DefaultOrder, e.Manifest.Id); return i < 0 ? int.MaxValue : i; })
+            .ToList();
 
     public static BackendSelection Resolve(string? requestedId, string root, Version hostVersion, string dataRoot)
     {
@@ -43,12 +63,13 @@ public static class BackendHost
         var discovery = BackendCatalog.Discover(root);
         warnings.AddRange(discovery.Problems.Select(p => p.Message));
 
-        var pick = Pick(requestedId, discovery, warnings);
-        BackendSelection result;
-        if (pick is null)
-            result = new BackendSelection(BackendInfo.Demo, new MockRunSession(), warnings, discovery);
-        else
+        // Auto: tenta o mais estável primeiro e cai para os outros se não carregar. Escolha explícita: só aquele (não troca sozinho).
+        var auto = string.IsNullOrWhiteSpace(requestedId);
+        var candidates = auto ? AutoOrder(discovery) : Pick(requestedId, discovery, warnings) is { } one ? [one] : [];
+        BackendSelection? result = null;
+        for (var i = 0; i < candidates.Count && result is null; i++)
         {
+            var pick = candidates[i];
             try
             {
                 var loaded = BackendCatalog.Load(pick);
@@ -59,10 +80,11 @@ public static class BackendHost
             }
             catch (Exception ex)
             {
-                warnings.Add($"Couldn't load backend \"{pick.Manifest.Id}\": {ex.Message} Using demo.");
-                result = new BackendSelection(BackendInfo.Demo, new MockRunSession(), warnings, discovery);
+                var next = i + 1 < candidates.Count ? $" Trying {candidates[i + 1].Manifest.DisplayName}." : " Using demo.";
+                warnings.Add($"Couldn't load backend \"{pick.Manifest.Id}\": {ex.Message}{next}");
             }
         }
+        result ??= new BackendSelection(BackendInfo.Demo, new MockRunSession(), warnings, discovery);
         Current = result.Info;
         Discovery = discovery;
         return result;
@@ -83,6 +105,7 @@ public static class ElevationGate
 
     public static bool IsAdmin()
     {
+        if (!OperatingSystem.IsWindows()) return false;
         try
         {
             using var id = WindowsIdentity.GetCurrent();

@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Backend (plugin) Xeno: liga a UI (IRunSession) ao Xeno.dll oficial (xeno.now). O hash é conferido contra as versões conhecidas, em runtime.
+    Não é referenciado pela UI: o app o encontra em backends\xeno\ (veja backends\README.md).
+    Com `-p:Backend=xeno` o build da UI compila este projeto e copia a saída para backends\xeno\.
+    O Xeno.dll é de terceiros e os antivírus o marcam como injetor: o build de lançamento NÃO o inclui. O plugin acha o pacote oficial que o usuário baixou
+    (veja XenoLocator.cs). Só para desenvolvimento: -p:XenoDir=<pasta com Xeno.dll + libcurl/libssl/libcrypto/zlib1> empacota uma cópia ao lado do plugin.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <PlatformTarget>x64</PlatformTarget>
+
+    <BackendId>xeno</BackendId>
+    <BackendDisplayName>Xeno</BackendDisplayName>
+    <BackendFactory>Lazuli.XenoBackend.XenoFactory</BackendFactory>
+    <BackendRequiresAdmin>true</BackendRequiresAdmin>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Private=false: o Lazuli.Contracts vem do app (um só, para o tipo ser o mesmo dos dois lados) -->
+    <ProjectReference Include="..\..\src\Lazuli.Contracts\Lazuli.Contracts.csproj" Private="false" />
+    <None Include="$(XenoDir)\*.dll" Condition="'$(XenoDir)' != ''" CopyToOutputDirectory="PreserveNewest" Link="%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <Import Project="..\Backend.targets" />
+
+</Project>
