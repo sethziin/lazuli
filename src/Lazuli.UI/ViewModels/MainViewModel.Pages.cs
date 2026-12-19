@@ -84,7 +84,7 @@ public partial class MainViewModel
             if (text is null) { Log(LogLevel.Warning, $"Auto-execute: skipped {f.Name} ({err})."); continue; }
             try
             {
-                foreach (var l in await _session.RunOnAsync(text, null))
+                foreach (var l in await Task.Run(() => _session.RunOnAsync(text, null)))
                     if (l.Level != LogLevel.Success) Log(l.Level, $"{f.Name}: {l.Text}", l.Time);
             }
             catch (Exception ex) { Log(LogLevel.Error, $"Auto-execute: {f.Name} failed ({ex.Message})."); }

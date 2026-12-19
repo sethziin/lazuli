@@ -183,14 +183,16 @@ public partial class MainViewModel
         try
         {
             Log(LogLevel.Info, $"Executing \"{item.Title}\"…");
-            foreach (var l in await _session.RunOnAsync(item.Script.Code, SelectedPids()))
+            var source = item.Script.Code;
+            var pids = SelectedPids();
+            foreach (var l in await Task.Run(() => _session.RunOnAsync(source, pids)))
                 Log(l.Level, l.Text, l.Time);
         }
         catch (Exception ex) { Log(LogLevel.Error, ex.Message); }
         finally
         {
             IsRunning = false;
-            if (!_session.IsAttached) IsAttached = false;
+            if (!await Task.Run(() => _session.IsAttached)) IsAttached = false;
             OnPropertyChanged(nameof(Status));
         }
     }

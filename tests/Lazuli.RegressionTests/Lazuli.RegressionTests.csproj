@@ -4,6 +4,8 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <!-- This console harness reads app APIs and launches the MCP executable independently. -->
+    <ValidateExecutableReferencesMatchSelfContained>false</ValidateExecutableReferencesMatchSelfContained>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
@@ -11,6 +13,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Lazuli.UI/Lazuli.UI.csproj" />
+    <ProjectReference Include="../../backends/Lazuli.Backend.QuorumTest/Lazuli.Backend.QuorumTest.csproj" />
     <ProjectReference Include="../../src/Lazuli.Diagnostics.Mcp/Lazuli.Diagnostics.Mcp.csproj" ReferenceOutputAssembly="false" />
     <!-- Integrity tests compile only the updater; no third-party DLL is loaded. -->
     <Compile Include="../../backends/Lazuli.Backend.Solara/SolaraUpdater.cs" Link="SolaraUpdater.cs" />

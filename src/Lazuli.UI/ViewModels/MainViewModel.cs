@@ -104,6 +104,7 @@ public partial class MainViewModel : ObservableObject
 
     private Avalonia.Threading.DispatcherTimer? _targetTimer;
     private int _watching;
+    private Task<(bool Running, bool Attached)>? _pendingStateRead;
 
     /// <summary>Começa a vigiar o alvo: habilita/desabilita o Attach e desfaz o Attach se o Roblox fechar.</summary>
     public void StartTargetWatch()
@@ -121,11 +122,17 @@ public partial class MainViewModel : ObservableObject
         if (System.Threading.Interlocked.Exchange(ref _watching, 1) == 1) return;
         try
         {
-            if (IsAttaching || IsRunning) return; // o backend está ocupado: não mexe agora
-            var (running, attached) = await Task.Run(() => (_session.IsTargetRunning, IsAttached && _session.IsAttached));
+            if (IsAttaching || IsRunning || IsKilling) return;
+            if (_pendingStateRead is null || _pendingStateRead.IsCompleted)
+                _pendingStateRead = Task.Run(() =>
+                {
+                    var running = UsesRobloxProcessControl ? RobloxProcesses.IsRunning : _session.IsTargetRunning;
+                    return (running, running && IsAttached && _session.IsAttached);
+                });
+            var (running, attached) = await _pendingStateRead.WaitAsync(TimeSpan.FromSeconds(1));
             IsTargetRunning = running;
             if (!running) HasError = false;
-            if (IsAttached && !attached)
+            if (IsAttached && (!running || !attached))
             {
                 IsAttached = false;
                 HasError = running;
@@ -186,7 +193,7 @@ public partial class MainViewModel : ObservableObject
         else
         {
             IsAttaching = true;
-            try { foreach (var l in await _session.AttachAsync()) Log(l.Level, l.Text, l.Time); }
+            try { foreach (var l in await Task.Run(() => _session.AttachAsync())) Log(l.Level, l.Text, l.Time); }
             catch (Exception ex) { Log(LogLevel.Error, ex.Message); }
             finally { IsAttaching = false; OnPropertyChanged(nameof(Status)); }
             await RefreshClients();
@@ -231,7 +238,9 @@ public partial class MainViewModel : ObservableObject
     public BackendInfo Backend { get; init; } = BackendInfo.Demo;
 
     public bool CanListClients => Backend.Has(BackendCapabilities.ListClients);
-    public bool CanKill => Backend.Has(BackendCapabilities.KillTarget);
+    private bool UsesRobloxProcessControl => Backend.Id != BackendInfo.DemoId &&
+        Backend.TargetName.Equals("Roblox", StringComparison.OrdinalIgnoreCase);
+    public bool CanKill => UsesRobloxProcessControl || Backend.Has(BackendCapabilities.KillTarget);
 
     public MainViewModel(IScriptLibrary library, IRunSession session, AppSettings settings)
     {
@@ -259,17 +268,49 @@ public partial class MainViewModel : ObservableObject
 
     // ---------- Sessão ----------
 
+    private readonly object _sessionLogGate = new();
+    private readonly Queue<LogLine> _pendingSessionLogs = new();
+    private bool _sessionLogPosted;
+    private bool _backgroundStopped;
+
     private void OnSessionLog(LogLine line)
     {
         var bounded = line with { Text = LimitLogText(line.Text) };
-        Avalonia.Threading.Dispatcher.UIThread.Post(() => Log(bounded.Level, bounded.Text, bounded.Time));
+        lock (_sessionLogGate)
+        {
+            if (_backgroundStopped) return;
+            if (_pendingSessionLogs.Count >= MaxLogLines) _pendingSessionLogs.Dequeue();
+            _pendingSessionLogs.Enqueue(bounded);
+            if (_sessionLogPosted) return;
+            _sessionLogPosted = true;
+        }
+        Avalonia.Threading.Dispatcher.UIThread.Post(DrainSessionLogs, Avalonia.Threading.DispatcherPriority.Background);
+    }
+
+    private void DrainSessionLogs()
+    {
+        LogLine[] batch;
+        lock (_sessionLogGate)
+        {
+            if (_backgroundStopped) { _pendingSessionLogs.Clear(); _sessionLogPosted = false; return; }
+            batch = new LogLine[Math.Min(64, _pendingSessionLogs.Count)];
+            for (var i = 0; i < batch.Length; i++) batch[i] = _pendingSessionLogs.Dequeue();
+        }
+        foreach (var line in batch) Log(line.Level, line.Text, line.Time);
+        lock (_sessionLogGate)
+        {
+            if (_pendingSessionLogs.Count == 0) { _sessionLogPosted = false; return; }
+        }
+        Avalonia.Threading.Dispatcher.UIThread.Post(DrainSessionLogs, Avalonia.Threading.DispatcherPriority.Background);
     }
 
     public void StopBackgroundWork()
     {
+        lock (_sessionLogGate) { _backgroundStopped = true; _pendingSessionLogs.Clear(); }
         StopMcpDiagnostics();
         _targetTimer?.Stop(); _autosave?.Stop(); _homeTimer?.Stop();
         _saveCts?.Cancel(); _hubCts?.Cancel(); _hubDebounce?.Cancel(); _versionCts?.Cancel();
+        _killCts?.Cancel(); _killCts?.Dispose(); _killCts = null;
         _session.LogReceived -= OnSessionLog;
     }
 
@@ -856,13 +897,13 @@ public partial class MainViewModel : ObservableObject
         if (IsAttaching) return;
         if (IsAttached)
         {
-            _session.Detach();
+            await Task.Run(() => _session.Detach());
             IsAttached = false;
             Log(LogLevel.Info, "Detached.");
             OnPropertyChanged(nameof(Status));
             return;
         }
-        if (!_session.IsTargetRunning)
+        if (!await Task.Run(() => UsesRobloxProcessControl ? RobloxProcesses.IsRunning : _session.IsTargetRunning))
         {
             IsTargetRunning = false;
             SetAttachStage("Target check failed", "Roblox was not running.");
@@ -879,11 +920,12 @@ public partial class MainViewModel : ObservableObject
         {
             stage = "Calling backend";
             SetAttachStage(stage, $"backend={Backend.Id}; status={_session.StatusText}");
-            foreach (var l in await _session.AttachAsync())
+            foreach (var l in await Task.Run(() => _session.AttachAsync()))
                 Log(l.Level, l.Text, l.Time);
             stage = "Reading connection state";
-            SetAttachStage(stage, $"backend={Backend.Id}; backendAttached={_session.IsAttached}");
-            IsAttached = _session.IsAttached;
+            var attached = await Task.Run(() => _session.IsAttached);
+            SetAttachStage(stage, $"backend={Backend.Id}; backendAttached={attached}");
+            IsAttached = attached;
             HasError = !IsAttached; // não anexou: vermelho até a próxima tentativa
             stage = IsAttached ? "Attach succeeded" : "Backend returned without attaching";
             SetAttachStage(stage, $"backend={Backend.Id}; elapsedMs={timer.ElapsedMilliseconds}");
@@ -921,14 +963,16 @@ public partial class MainViewModel : ObservableObject
         try
         {
             // clientes marcados no painel = alvo; nenhum marcado = todos os anexados
-            foreach (var l in await _session.RunOnAsync(SelectedTab.Content, SelectedPids()))
+            var source = SelectedTab.Content;
+            var pids = SelectedPids();
+            foreach (var l in await Task.Run(() => _session.RunOnAsync(source, pids)))
                 Log(l.Level, l.Text, l.Time);
         }
         catch (Exception ex) { Log(LogLevel.Error, ex.Message); }
         finally
         {
             IsRunning = false;
-            if (!_session.IsAttached) IsAttached = false; // o alvo pode ter fechado durante a execução
+            if (!await Task.Run(() => _session.IsAttached)) IsAttached = false;
             OnPropertyChanged(nameof(Status));
         }
     }

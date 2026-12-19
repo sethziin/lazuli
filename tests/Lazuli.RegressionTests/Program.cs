@@ -407,6 +407,114 @@ await Test("Authenticode accepts a Microsoft signer and rejects unsigned or alte
     Require(!Prerequisites.IsSignedByMicrosoft(altered, out _), "Altered signed file was accepted");
     return Task.CompletedTask;
 });
+await Test("Quorum targets only selected clients and propagates false results", QuorumTests.SelectedClientsAsync);
+await Test("Quorum never falls back to all clients when PID execution isn't available", QuorumTests.MissingOverloadAsync);
+await Test("Quorum exits immediately without clients and detaches without killing", QuorumTests.NoClientsAndDetachAsync);
+await Test("Quorum cancellation prevents overlapping pending submissions", QuorumTests.PendingCancellationAsync);
+await Test("GIF animation streams composited frames and loops without retaining earlier canvases", () => {
+    var file = Path.Combine(Work(), "two-frames.gif");
+    File.WriteAllBytes(file, Convert.FromHexString(
+        "47494638396101000100800000FF000000FF00" +
+        "21FF0B4E45545343415045322E300301000000" +
+        "21F904040A0000002C0000000001000100000202440100" +
+        "21F904040A0000002C00000000010001000002024C0100" + "3B"));
+    using var gif = new GifBackground(file);
+    Require(gif.FrameCount == 2, "Expected a two-frame GIF");
+    using var first = gif.ReadNextFrame()!;
+    using var second = gif.ReadNextFrame()!;
+    using var loop = gif.ReadNextFrame()!;
+    Require(first.Pixels.GetPixel(0, 0) == SkiaSharp.SKColors.Red
+        && second.Pixels.GetPixel(0, 0) == SkiaSharp.SKColors.Lime
+        && loop.Pixels.GetPixel(0, 0) == SkiaSharp.SKColors.Red, "GIF frame composition or looping failed");
+    Require(first.DurationMs == 100 && second.DurationMs == 100, "GIF timing wasn't preserved");
+    using var cancellation = new CancellationTokenSource(); cancellation.Cancel();
+    Throws<OperationCanceledException>(() => gif.ReadNextFrame(cancellation.Token));
+    gif.Dispose(); Throws<ObjectDisposedException>(() => gif.ReadNextFrame());
+    return Task.CompletedTask;
+});
+await Test("GIF playback automatically stays static on modest PCs, Lite and software rendering", () => {
+    Require(Perf.ShouldAnimateBackground(Perf.Auto, false, false), "Normal hardware disabled animation");
+    foreach (var mode in new[] { Perf.Auto, Perf.Normal, Perf.Lite }) {
+        Require(!Perf.ShouldAnimateBackground(mode, true, false), "Modest hardware enabled animation");
+        Require(!Perf.ShouldAnimateBackground(mode, false, true), "Software rendering enabled animation");
+    }
+    Require(!Perf.ShouldAnimateBackground(Perf.Lite, false, false), "Lite mode enabled animation");
+    var invalid = Path.Combine(Work(), "invalid.gif"); File.WriteAllText(invalid, "invalid");
+    Throws<InvalidDataException>(() => { using var gif = new GifBackground(invalid); });
+    return Task.CompletedTask;
+});
+if (Environment.GetEnvironmentVariable("LAZULI_GIF_TEST") is { Length: > 0 } testGif)
+await Test("provided GIF streams all frames with correct compositing", () => {
+    using var gif = new GifBackground(testGif);
+    using var reference = SkiaSharp.SKCodec.Create(testGif);
+    using var expected = new SkiaSharp.SKBitmap(new SkiaSharp.SKImageInfo(reference.Info.Width, reference.Info.Height,
+        SkiaSharp.SKColorType.Bgra8888, SkiaSharp.SKAlphaType.Premul));
+    var timer = Stopwatch.StartNew();
+    for (var i = 0; i < gif.FrameCount; i++) {
+        using var frame = gif.ReadNextFrame() ?? throw new Exception("Animation ended before its last frame");
+        if (i % 40 != 0 && i != gif.FrameCount - 1) continue;
+        Require(reference.GetPixels(expected.Info, expected.GetPixels(), new SkiaSharp.SKCodecOptions(i))
+            == SkiaSharp.SKCodecResult.Success, "Reference decode failed");
+        Require(frame.Pixels.Bytes.SequenceEqual(expected.Bytes), $"Incorrect compositing at frame {i}");
+    }
+    Console.WriteLine($"GIF: {gif.FrameCount} frames decoded in {timer.ElapsedMilliseconds} ms");
+    return Task.CompletedTask;
+});
+await Test("monthly background uses December photo and falls back for unscheduled months", () => {
+    var assets = new Avalonia.Platform.StandardAssetLoader(typeof(ThemeManager).Assembly);
+    for (var month = 1; month <= 12; month++) {
+        var uri = ThemeManager.MonthlyBackgroundUri(new DateTime(2026, month, 1));
+        Require(uri.AbsolutePath.EndsWith(month == 12 ? "/Monthly/december.jpg" : "/default-background.jpg"), "Wrong monthly resource");
+        using var image = assets.Open(uri);
+        Require(image.ReadByte() == 0xff && image.ReadByte() == 0xd8, "Embedded background is missing or isn't a JPEG");
+    }
+    return Task.CompletedTask;
+});
+await Test("monthly defaults preserve custom backgrounds and explicit removal across saves", () => {
+    foreach (var image in new string?[] { ThemeManager.BuiltinBackground, null, "background-personal.jpg" }) {
+        var settings = JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(new AppSettings { BackgroundImage = image }))!;
+        settings.Normalize();
+        Require(settings.BackgroundImage == image, "Monthly default overwrote a personal image choice");
+    }
+    Require(new AppSettings().BackgroundImage == ThemeManager.BuiltinBackground, "New users aren't opted into monthly defaults");
+    return Task.CompletedTask;
+});
+await Test("host kill rejects unrelated processes and duplicate or invalid PIDs", async () => {
+    var result = await RobloxProcesses.KillAsync(new[] { Environment.ProcessId, Environment.ProcessId, 0, -1 });
+    Require(result.Closed == 0 && result.Failed == 0 && result.Skipped == 3 && result.Lines.Count == 3,
+        "Invalid or unrelated PIDs weren't rejected exactly once");
+    using var current = Process.GetCurrentProcess();
+    Require(!current.HasExited, "Unrelated process was terminated");
+});
+await Test("host kill handles empty selection and cancellation without claiming success", async () => {
+    var result = await RobloxProcesses.KillAsync(Array.Empty<int>());
+    Require(result.Closed == 0 && result.Lines.All(l => l.Level != Lazuli.Contracts.LogLevel.Success), "Empty selection reported a successful kill");
+    using var cancelled = new CancellationTokenSource(); cancelled.Cancel();
+    await ThrowsAsync<OperationCanceledException>(() => RobloxProcesses.KillAsync(new[] { Environment.ProcessId }, cancelled.Token));
+});
+await Test("Roblox backends expose host kill without requiring a plugin capability", () => {
+    var vm = new Lazuli.UI.ViewModels.MainViewModel(new Lazuli.UI.Mocks.MockScriptLibrary(), new Lazuli.UI.Mocks.MockRunSession(),
+        new AppSettings { RestoreTabs = false }) {
+        PersistenceEnabled = false,
+        Backend = new Lazuli.Contracts.BackendInfo("no-kill", "No kill", "1", "Roblox", false, Lazuli.Contracts.BackendCapabilities.None)
+    };
+    Require(vm.CanKill, "Host kill remained hidden for a Roblox backend without KillTarget");
+    vm.StopBackgroundWork();
+    return Task.CompletedTask;
+});
+await Test("stalled client refresh releases the UI without stacking backend calls", async () => {
+    using var session = new StalledClientSession();
+    var vm = new Lazuli.UI.ViewModels.MainViewModel(new Lazuli.UI.Mocks.MockScriptLibrary(), session,
+        new AppSettings { RestoreTabs = false }) { PersistenceEnabled = false };
+    try {
+        var first = vm.RefreshClientsNowCommand.ExecuteAsync(null);
+        await session.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await first.WaitAsync(TimeSpan.FromSeconds(3));
+        await vm.RefreshClientsNowCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(3));
+        Require(session.Reads == 1, "A blocked read spawned another backend call");
+    }
+    finally { session.Release.Set(); vm.StopBackgroundWork(); }
+});
 #if DEBUG
 await Test("existing application and backend contract suites", async () => {
     var result = await Lazuli.UI.SelfTest.RunAsync(Work());
@@ -417,6 +525,26 @@ await Test("existing application and backend contract suites", async () => {
 #endif
 Console.WriteLine($"Regression groups: {passed} passed, {failed} failed. Artifacts: {root}");
 return failed == 0 ? 0 : 1;
+
+sealed class StalledClientSession : Lazuli.Contracts.IRunSession, IDisposable
+{
+    public readonly ManualResetEventSlim Release = new(false);
+    public readonly TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public int Reads;
+    public string StatusText => "test";
+    public bool IsAttached => false;
+    public event Action<Lazuli.Contracts.LogLine>? LogReceived { add { } remove { } }
+    public Task<IReadOnlyList<Lazuli.Contracts.LogLine>> AttachAsync(CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<Lazuli.Contracts.LogLine>>([]);
+    public Task<IReadOnlyList<Lazuli.Contracts.LogLine>> RunAsync(string source, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<Lazuli.Contracts.LogLine>>([]);
+    public void Detach() { }
+    public IReadOnlyList<Lazuli.Contracts.ClientInfo> GetClients()
+    {
+        Interlocked.Increment(ref Reads); Started.TrySetResult(); Release.Wait(); return [];
+    }
+    public void Dispose() { Release.Set(); }
+}
 
 sealed class FakeHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
 {

@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <BackendId>quorum-test</BackendId>
+    <BackendDisplayName>Quorum API (multi-base)</BackendDisplayName>
+    <BackendFactory>Lazuli.QuorumTest.QuorumFactory</BackendFactory>
+    <BackendRequiresAdmin>false</BackendRequiresAdmin>
+    <QuorumApiPath Condition="'$(QuorumApiPath)' == ''">$(USERPROFILE)\Downloads\QuorumAPIMulti\QuorumAPI.dll</QuorumApiPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
+      <_Parameter1>Lazuli.RegressionTests</_Parameter1>
+    </AssemblyAttribute>
+    <ProjectReference Include="..\..\src\Lazuli.Contracts\Lazuli.Contracts.csproj" Private="false" />
+    <Reference Include="QuorumAPI" Condition="Exists('$(QuorumApiPath)')">
+      <HintPath>$(QuorumApiPath)</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" ExcludeAssets="compile;build;buildMultitargeting;buildTransitive;analyzers" />
+  </ItemGroup>
+  <Import Project="..\Backend.targets" />
+</Project>

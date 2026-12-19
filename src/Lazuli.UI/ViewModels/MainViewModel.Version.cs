@@ -220,7 +220,7 @@ public partial class MainViewModel
         {
             if (RobloxDeployer.RunningVersions().Any(v => !v.Equals(supported, StringComparison.OrdinalIgnoreCase)))
             {
-                if (IsAttached) { _session.Detach(); IsAttached = false; }
+                if (IsAttached) { await Task.Run(() => _session.Detach()); IsAttached = false; }
                 await RobloxDeployer.CloseRunningAsync();
             }
             RobloxDeployer.LaunchFrom(installDir!);

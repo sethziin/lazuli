@@ -67,15 +67,22 @@ public partial class MainViewModel
     }
 
     private int _refreshing;
+    private Task<IReadOnlyList<ClientInfo>>? _pendingClientRead;
 
     /// <summary>Lê a lista do backend (fora da thread da tela) e atualiza a coleção sem piscar: só mexe no que mudou.</summary>
     private async Task RefreshClients()
     {
+        if (IsAttaching || IsRunning) return;
         if (System.Threading.Interlocked.Exchange(ref _refreshing, 1) == 1) return;
         try
         {
             IReadOnlyList<ClientInfo> list;
-            try { list = await Task.Run(() => _session.GetClients()); }
+            try
+            {
+                if (_pendingClientRead is null || _pendingClientRead.IsCompleted)
+                    _pendingClientRead = Task.Run<IReadOnlyList<ClientInfo>>(() => _session.GetClients().ToArray());
+                list = await _pendingClientRead.WaitAsync(TimeSpan.FromSeconds(1));
+            }
             catch { return; }
 
             var alive = list.Select(c => c.Pid).ToHashSet();
@@ -85,9 +92,10 @@ public partial class MainViewModel
                     Clients[i].PropertyChanged -= OnClientChanged;
                     Clients.RemoveAt(i);
                 }
-            foreach (var info in list)
+            var byPid = Clients.ToDictionary(c => c.Pid);
+            foreach (var info in list.DistinctBy(c => c.Pid))
             {
-                var c = Clients.FirstOrDefault(x => x.Pid == info.Pid);
+                byPid.TryGetValue(info.Pid, out var c);
                 if (c is null)
                 {
                     c = new RobloxClient(info.Pid);
@@ -137,9 +145,10 @@ public partial class MainViewModel
     // ---------- encerrar ----------
 
     [ObservableProperty, NotifyPropertyChangedFor(nameof(KillLabel))] private bool _killArmed;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(KillLabel))] private bool _isKilling;
     private CancellationTokenSource? _killCts;
 
-    public string KillLabel => KillArmed ? "Confirm?" : "Kill Roblox";
+    public string KillLabel => IsKilling ? "Closing…" : KillArmed ? "Confirm?" : "Kill Roblox";
 
     /// <summary>
     /// Botão "Encerrar Roblox": o primeiro clique arma (vira "Confirmar?" por 3 s); o segundo encerra todos.
@@ -148,11 +157,13 @@ public partial class MainViewModel
     [RelayCommand]
     private async Task KillAll()
     {
+        if (IsKilling) return;
         if (!KillArmed)
         {
-            if (!_session.IsTargetRunning && Clients.Count == 0) { ShowToast("Roblox is already closed"); return; }
+            if (!IsTargetRunning && Clients.Count == 0) { ShowToast("Roblox is already closed"); return; }
             KillArmed = true;
             _killCts?.Cancel();
+            _killCts?.Dispose();
             _ = DisarmKillLater((_killCts = new CancellationTokenSource()).Token); // sem await: o comando não pode ficar "em execução" (desabilitaria o 2º clique)
             return;
         }
@@ -177,15 +188,39 @@ public partial class MainViewModel
 
     private async Task KillCore(IReadOnlyCollection<int>? pids)
     {
+        if (IsKilling) return;
+        IsKilling = true;
         try
         {
-            var lines = await _session.KillAsync(pids);
-            foreach (var l in lines) Log(l.Level, l.Text, l.Time);
-            ShowToast(pids is null ? "Roblox closed" : "Client closed");
+            if (UsesRobloxProcessControl)
+            {
+                var result = await Services.RobloxProcesses.KillAsync(pids);
+                foreach (var l in result.Lines) Log(l.Level, l.Text, l.Time);
+                ShowToast(result.Failed > 0 ? $"Couldn't close {result.Failed} client(s); check Output"
+                    : result.Skipped > 0 ? "Some requested processes were skipped; check Output"
+                    : result.Closed > 0 ? $"Closed {result.Closed} client(s)" : "Roblox is already closed");
+            }
+            else
+            {
+                var lines = await Task.Run(() => _session.KillAsync(pids));
+                foreach (var l in lines) Log(l.Level, l.Text, l.Time);
+                if (lines.Any(l => l.Level is LogLevel.Error or LogLevel.Warning)) ShowToast("Check Output for the close result");
+            }
+            if (UsesRobloxProcessControl)
+            {
+                IsTargetRunning = await Task.Run(() => Services.RobloxProcesses.IsRunning);
+                if (!IsTargetRunning)
+                {
+                    IsAttached = false;
+                    foreach (var client in Clients) client.PropertyChanged -= OnClientChanged;
+                    Clients.Clear();
+                    NotifyClientsChanged();
+                }
+            }
+            else if (!await Task.Run(() => _session.IsAttached)) IsAttached = false;
+            if (IsTargetRunning) await RefreshClients();
         }
-        catch (Exception ex) { Log(LogLevel.Error, ex.Message); }
-        await RefreshClients();
-        if (IsAttached && !_session.IsAttached) IsAttached = false;
-        OnPropertyChanged(nameof(Status));
+        catch (Exception ex) { Log(LogLevel.Error, ex.Message); ShowToast("Couldn't close Roblox; check Output"); }
+        finally { IsKilling = false; OnPropertyChanged(nameof(Status)); }
     }
 }

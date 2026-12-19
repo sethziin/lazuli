@@ -203,7 +203,9 @@ public partial class SettingsView : UserControl
             }
             CustomPanel.IsVisible = st.ThemeName == ThemeManager.Custom;
             CustomDivider.IsVisible = !IsSimple && st.ThemeName == ThemeManager.Custom;
-            ImageNote.Text = st.HasBackgroundImage ? "Adjust readability and blur below." : "PNG, JPG, BMP or WebP, up to 25 MB.";
+            ImageNote.Text = ThemeManager.IsBuiltin(st.BackgroundImage)
+                ? "Using the monthly default. Adjust readability and blur below."
+                : st.HasBackgroundImage ? "Adjust readability and blur below." : "PNG, JPG, BMP, WebP or GIF, up to 25 MB. GIFs stay static on modest PCs.";
         }
         _refreshAppearance = Refresh;
 
@@ -261,6 +263,12 @@ public partial class SettingsView : UserControl
             if (vm.FlushSettings()) ThemeManager.CleanOldImages(name);
         }
 
+        MonthlyImageBtn.Click += (_, _) =>
+        {
+            ShowImageError(null);
+            SetImage(ThemeManager.BuiltinBackground);
+        };
+
         ChooseImageBtn.Click += async (_, _) =>
         {
             ShowImageError(null);
@@ -277,7 +285,7 @@ public partial class SettingsView : UserControl
                 {
                     Title = "Choose a background image",
                     AllowMultiple = false,
-                    FileTypeFilter = [new FilePickerFileType("Images") { Patterns = ["*.png", "*.jpg", "*.jpeg", "*.bmp", "*.webp"] }],
+                    FileTypeFilter = [new FilePickerFileType("Images") { Patterns = ["*.png", "*.jpg", "*.jpeg", "*.bmp", "*.webp", "*.gif"] }],
                 });
                 if (files.Count == 0) return;
                 using var file = files[0];
@@ -519,29 +527,64 @@ public partial class SettingsView : UserControl
         _backendWired = true;
         // "demo" não é mais uma opção do usuário (sobra de versões antigas vale como Auto)
         var current = vm.Settings.BackendId == Contracts.BackendInfo.DemoId ? null : vm.Settings.BackendId;
-        var items = new List<(string? Id, string Text)> { (null, "Auto") };
-        items.AddRange(Backends.BackendHost.Discovery.Backends.Select(e => ((string?)e.Manifest.Id, e.Manifest.DisplayName)));
-        if (current is not null && items.All(i => i.Id != current)) items.Add((current, $"{current} (not found)"));
+        var quorumBases = new[] { "SupQ", "Xeno", "Velocity", "WeAreDevs", "WutWare", "Tricore", "Rosemary" };
+        var baseFile = System.IO.Path.Combine(AppContext.BaseDirectory, "quorum-base.txt");
+        string ReadQuorumBase()
+        {
+            try
+            {
+                var saved = System.IO.File.ReadAllText(baseFile).Trim();
+                return quorumBases.FirstOrDefault(b => b.Equals(saved, StringComparison.OrdinalIgnoreCase)) ?? "Xeno";
+            }
+            catch (System.IO.IOException) { return "Xeno"; }
+            catch (UnauthorizedAccessException) { return "Xeno"; }
+        }
+        var currentBase = ReadQuorumBase();
+        var items = new List<(string? Id, string Text, string? Base)> { (null, "Auto", null) };
+        foreach (var entry in Backends.BackendHost.Discovery.Backends)
+        {
+            if (entry.Manifest.Id == "quorum-test")
+                items.AddRange(quorumBases.Select(b => ((string?)entry.Manifest.Id, $"Quorum · {b}", (string?)b)));
+            else items.Add((entry.Manifest.Id, entry.Manifest.DisplayName, null));
+        }
+        if (current is not null && items.All(i => i.Id != current)) items.Add((current, $"{current} (not found)", null));
+        int CurrentIndex() => items.FindIndex(i => i.Id == current && (i.Base is null || i.Base == currentBase));
 
-        BackendCombo.ItemsSource = items.Select(i => new ComboBoxItem { Content = i.Text, Tag = i.Id }).ToList();
-        BackendCombo.SelectedIndex = items.FindIndex(i => i.Id == current);
+        BackendCombo.ItemsSource = items.Select(i => new ComboBoxItem { Content = i.Text }).ToList();
+        BackendCombo.SelectedIndex = CurrentIndex();
         var reverting = false; // evita que desfazer a seleção (cancelou) dispare outra pergunta
         BackendCombo.SelectionChanged += async (_, _) =>
         {
             if (reverting || BackendCombo.SelectedItem is not ComboBoxItem it) return;
-            var id = it.Tag as string;
-            if (id == vm.Settings.BackendId) return;
+            if (BackendCombo.SelectedIndex < 0 || BackendCombo.SelectedIndex >= items.Count) return;
+            var choice = items[BackendCombo.SelectedIndex];
+            var id = choice.Id;
+            if (id == vm.Settings.BackendId && (choice.Base is null || choice.Base == currentBase)) return;
             var name = it.Content?.ToString() ?? "this backend";
             var admin = id is not null && Backends.BackendHost.Discovery.Backends.FirstOrDefault(e => e.Manifest.Id == id)?.Manifest.RequiresAdmin == true;
             var message = "Lazuli needs to restart to load the backend. Your tabs are saved."
                 + (admin ? " This backend needs administrator rights, so Windows will ask for permission." : "")
                 + (id is null ? " With \"Auto\", Lazuli uses the most stable backend that loads (Solara, then Madium, then Xeno)." : "");
-            var ok = await ConfirmAndRestart(vm, id is null ? "Switch to Auto?" : $"Switch to {name}?", message,
-                () => vm.Settings.BackendId = id);
+            var ok = false;
+            try
+            {
+                ok = await ConfirmAndRestart(vm, id is null ? "Switch to Auto?" : $"Switch to {name}?", message,
+                    () =>
+                    {
+                        if (choice.Base is not null) System.IO.File.WriteAllText(baseFile, choice.Base);
+                        vm.Settings.BackendId = id;
+                    });
+            }
+            catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+            {
+                vm.ShowToast($"Couldn't save the backend choice: {ex.Message}");
+            }
             if (!ok)
             {
+                current = vm.Settings.BackendId;
+                currentBase = ReadQuorumBase();
                 reverting = true;
-                BackendCombo.SelectedIndex = items.FindIndex(i => i.Id == vm.Settings.BackendId);
+                BackendCombo.SelectedIndex = CurrentIndex();
                 reverting = false;
             }
         };

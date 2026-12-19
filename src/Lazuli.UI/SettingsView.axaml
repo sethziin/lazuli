@@ -265,10 +265,17 @@
 
               <Border Classes="group"><StackPanel>
                 <Border Classes="ghead" Padding="16,12,16,10"><TextBlock Classes="section" Text="BACKGROUND IMAGE" /></Border>
+                <Border Classes="srow" Tag="photo month monthly default december background"><Grid ColumnDefinitions="*,Auto">
+                  <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
+                    <TextBlock Classes="rtitle" Text="Photo of the month" />
+                    <TextBlock Classes="rdesc" Text="The default follows the month. You can choose your own image or remove it below." />
+                  </StackPanel>
+                  <Button x:Name="MonthlyImageBtn" Grid.Column="1" Classes="secondary" Content="Use monthly photo" VerticalAlignment="Center" />
+                </Grid></Border>
                 <Border x:Name="BackgroundRow" Classes="srow" Tag="background image wallpaper picture choose remove"><Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" VerticalAlignment="Center">
                   <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
                     <TextBlock Classes="rtitle" Text="Background image" />
-                    <TextBlock x:Name="ImageNote" Classes="rdesc" Text="PNG, JPG, BMP or WebP, up to 25 MB." />
+                    <TextBlock x:Name="ImageNote" Classes="rdesc" Text="PNG, JPG, BMP, WebP or GIF, up to 25 MB. GIFs stay static on modest PCs." />
                   </StackPanel>
                   <StackPanel x:Name="ImageActions" Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                     <Button x:Name="ChooseImageBtn" Classes="secondary" Content="Choose image…" />

@@ -30,9 +30,13 @@ public static class ThemeManager
 
     public const string Custom = "Custom";
 
-    /// <summary>Imagem de fundo padrão, embutida no exe (Assets\default-background.jpg). Não é um arquivo em disco.</summary>
+    /// <summary>Padrão mensal embutido; preserva o identificador das preferências existentes.</summary>
     public const string BuiltinBackground = "builtin:default";
-    private static readonly Uri BuiltinUri = new("avares://Lazuli/Assets/default-background.jpg");
+    internal static Uri MonthlyBackgroundUri(DateTime date) => new(date.Month switch
+    {
+        12 => "avares://Lazuli/Assets/Monthly/december.jpg",
+        _ => "avares://Lazuli/Assets/default-background.jpg"
+    });
     public static bool IsBuiltin(string? name) => name == BuiltinBackground;
 
     /// <summary>A imagem existe? (embutida sempre; arquivo, se ainda está na pasta de dados)</summary>
@@ -54,6 +58,16 @@ public static class ThemeManager
     private static string? _loadedImage;
     private static int _imageRequest;
     private static string? _failedImage;
+    private static Avalonia.Threading.DispatcherTimer? _monthTimer;
+    private static GifBackground? _gif;
+    private static Avalonia.Threading.DispatcherTimer? _gifTimer;
+    private static bool _gifBusy;
+    private static bool _animationVisible = true;
+    private static CancellationTokenSource? _imageLoadCts;
+    private sealed record LoadedBackground(Bitmap Image, GifBackground? Gif = null, int DelayMs = 100) : IDisposable
+    {
+        public void Dispose() { Image.Dispose(); Gif?.Dispose(); }
+    }
 
     public static void Attach(AppSettings settings, string? imageDirectory = null)
     {
@@ -62,12 +76,22 @@ public static class ThemeManager
         _imageDirectory = imageDirectory;
         settings.PropertyChanged += OnSettingsChanged;
         Apply(settings);
+        if (_monthTimer is null)
+        {
+            _monthTimer = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromHours(1) };
+            _monthTimer.Tick += (_, _) =>
+            {
+                if (_settings is { } current && IsBuiltin(current.BackgroundImage)) Apply(current);
+            };
+            _monthTimer.Start();
+        }
     }
 
     private static void OnSettingsChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(AppSettings.ThemeName) or nameof(AppSettings.CustomBackground) or nameof(AppSettings.CustomAccent)
-            or nameof(AppSettings.BackgroundImage) or nameof(AppSettings.ImageDim) or nameof(AppSettings.ImageBlur))
+            or nameof(AppSettings.BackgroundImage) or nameof(AppSettings.ImageDim) or nameof(AppSettings.ImageBlur)
+            or nameof(AppSettings.PerformanceMode))
             Apply((AppSettings)sender!);
     }
 
@@ -181,27 +205,50 @@ public static class ThemeManager
         var name = s.BackgroundImage;
         if (string.IsNullOrEmpty(name) || name == _failedImage)
         {
+            _imageLoadCts?.Cancel();
+            StopGif();
             _loadedImage = null;
             ReplaceBackground(null);
             _imageRequest++;
             return;
         }
-        if (name == _loadedImage) { BackgroundChanged?.Invoke(); return; } // só o desfoque mudou
-        _loadedImage = name;
+        var builtinUri = IsBuiltin(name) ? MonthlyBackgroundUri(DateTime.Now) : null;
+        var animate = Perf.AnimateBackground(s);
+        var imageKey = (builtinUri?.ToString() ?? name) + (animate ? ":animated" : ":static");
+        if (imageKey == _loadedImage) { BackgroundChanged?.Invoke(); return; }
+        _loadedImage = imageKey;
+        _imageLoadCts?.Cancel();
+        _imageLoadCts?.Dispose();
+        _imageLoadCts = new CancellationTokenSource();
+        var ct = _imageLoadCts.Token;
+        StopGif();
         var request = ++_imageRequest;
-        Task.Run(() =>
+        Task.Run<LoadedBackground?>(() =>
         {
             try
             {
                 if (IsBuiltin(name))
                 {
-                    using var asset = Avalonia.Platform.AssetLoader.Open(BuiltinUri);
-                    return new Bitmap(asset); // já é pequena; não ampliar
+                    using var asset = Avalonia.Platform.AssetLoader.Open(builtinUri!);
+                    return new LoadedBackground(new Bitmap(asset));
                 }
                 var path = ImagePath(name);
                 if (!File.Exists(path)) return null;
+                if (animate && Path.GetExtension(path).Equals(".gif", StringComparison.OrdinalIgnoreCase))
+                {
+                    GifBackground? gif = null;
+                    try
+                    {
+                        gif = new GifBackground(path);
+                        using var frame = gif.ReadNextFrame(ct) ?? throw new InvalidDataException("Empty GIF.");
+                        return new LoadedBackground(ToBitmap(frame), gif, frame.DurationMs);
+                    }
+                    catch (OperationCanceledException) { gif?.Dispose(); return null; }
+                    catch { gif?.Dispose(); /* Use a static frame if animation is unsupported. */ }
+                }
+                ct.ThrowIfCancellationRequested();
                 using var fs = File.OpenRead(path);
-                return ImageLoader.Decode(fs, 1920);
+                return new LoadedBackground(ImageLoader.Decode(fs, 1920));
             }
             catch { return null; }
         }).ContinueWith(t =>
@@ -209,10 +256,77 @@ public static class ThemeManager
             Avalonia.Threading.Dispatcher.UIThread.Post(() =>
             {
                 if (request != _imageRequest) { t.Result?.Dispose(); return; }
-                ReplaceBackground(t.Result);
+                ReplaceBackground(t.Result?.Image);
+                if (t.Result is { Gif: { } gif } loaded)
+                {
+                    _gif = gif;
+                    _gifTimer ??= CreateGifTimer();
+                    _gifTimer.Interval = TimeSpan.FromMilliseconds(loaded.DelayMs);
+                    if (_animationVisible) _gifTimer.Start();
+                }
                 if (t.Result is null && _settings is not null) { _failedImage = name; Apply(_settings); return; } // imagem sumiu ou está corrompida
             });
         });
+    }
+
+    private static Bitmap ToBitmap(GifFrame frame) => new(Avalonia.Platform.PixelFormat.Bgra8888,
+        Avalonia.Platform.AlphaFormat.Premul, frame.Pixels.GetPixels(),
+        new PixelSize(frame.Pixels.Width, frame.Pixels.Height), new Vector(96, 96), frame.Pixels.RowBytes);
+
+    private static Avalonia.Threading.DispatcherTimer CreateGifTimer()
+    {
+        var timer = new Avalonia.Threading.DispatcherTimer(Avalonia.Threading.DispatcherPriority.Background);
+        timer.Tick += async (_, _) =>
+        {
+            if (_gifBusy || _gif is not { } gif || !_animationVisible) return;
+            _gifBusy = true;
+            try
+            {
+                var loaded = await Task.Run(() =>
+                {
+                    using var frame = gif.ReadNextFrame();
+                    return frame is null ? null : new LoadedBackground(ToBitmap(frame), DelayMs: frame.DurationMs);
+                });
+                if (!ReferenceEquals(gif, _gif)) { loaded?.Dispose(); return; }
+                if (loaded is null) { StopGif(); return; }
+                ReplaceBackground(loaded.Image);
+                timer.Interval = TimeSpan.FromMilliseconds(loaded.DelayMs);
+            }
+            catch { if (ReferenceEquals(gif, _gif)) StopGif(); }
+            finally { _gifBusy = false; }
+        };
+        return timer;
+    }
+
+    public static void SetBackgroundAnimationVisible(bool visible)
+    {
+        _animationVisible = visible;
+        if (!visible) _gifTimer?.Stop();
+        else if (_gif is not null) _gifTimer?.Start();
+    }
+
+    public static void ReleaseBackground()
+    {
+        _imageRequest++;
+        _imageLoadCts?.Cancel();
+        _imageLoadCts?.Dispose();
+        _imageLoadCts = null;
+        StopGif();
+        _monthTimer?.Stop();
+        _monthTimer = null;
+        if (_settings is not null) _settings.PropertyChanged -= OnSettingsChanged;
+        _settings = null;
+        _loadedImage = null;
+        _failedImage = null;
+        ReplaceBackground(null);
+    }
+
+    private static void StopGif()
+    {
+        _gifTimer?.Stop();
+        var previous = _gif;
+        _gif = null;
+        if (previous is not null) _ = Task.Run(previous.Dispose);
     }
 
     private static void ReplaceBackground(Bitmap? next)
@@ -232,7 +346,7 @@ public static class ThemeManager
         try
         {
             var ext = Path.GetExtension(sourcePath).ToLowerInvariant();
-            if (ext is not (".png" or ".jpg" or ".jpeg" or ".bmp" or ".webp")) { error = "Use a PNG, JPG, BMP or WebP image."; return null; }
+            if (ext is not (".png" or ".jpg" or ".jpeg" or ".bmp" or ".webp" or ".gif")) { error = "Use a PNG, JPG, BMP, WebP or GIF image."; return null; }
             var info = new FileInfo(sourcePath);
             if (!info.Exists) { error = "That file doesn't exist anymore."; return null; }
             if (info.Length > 25L * 1024 * 1024) { error = "That image is too big (max 25 MB)."; return null; }

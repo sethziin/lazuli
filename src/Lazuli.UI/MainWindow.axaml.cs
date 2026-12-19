@@ -104,7 +104,18 @@ public partial class MainWindow : Window
         Opened += (_, _) => Motion.WindowOpen(this);
         Opened += (_, _) => Program.MarkUiReady();
         ThemeManager.BackgroundChanged += UpdateBackground;
-        Closed += (_, _) => ThemeManager.BackgroundChanged -= UpdateBackground;
+        void SyncBackgroundAnimation() => ThemeManager.SetBackgroundAnimationVisible(IsVisible && WindowState != WindowState.Minimized);
+        Opened += (_, _) => SyncBackgroundAnimation();
+        PropertyChanged += (_, change) =>
+        {
+            if (change.Property == WindowStateProperty || change.Property == IsVisibleProperty) SyncBackgroundAnimation();
+        };
+        Closed += (_, _) => ThemeManager.SetBackgroundAnimationVisible(false);
+        Closed += (_, _) =>
+        {
+            ThemeManager.BackgroundChanged -= UpdateBackground;
+            ThemeManager.ReleaseBackground();
+        };
         Closed += (_, _) =>
         {
             if (_vm is not null)
@@ -592,7 +603,15 @@ public partial class MainWindow : Window
         BgImage.Source = img;
         BgImage.IsVisible = img is not null;
         var blur = Math.Clamp(double.IsFinite(_vm?.Settings.ImageBlur ?? 0) ? _vm?.Settings.ImageBlur ?? 0 : 0, 0, 16);
-        BgImage.Effect = blur > 0.5 ? new Avalonia.Media.BlurEffect { Radius = blur } : null;
+        if (blur > 0.5)
+        {
+            if (BgImage.Effect is Avalonia.Media.BlurEffect effect)
+            {
+                if (effect.Radius != blur) effect.Radius = blur;
+            }
+            else BgImage.Effect = new Avalonia.Media.BlurEffect { Radius = blur };
+        }
+        else if (BgImage.Effect is not null) BgImage.Effect = null;
     }
 
     private void UpdateTaskbarBadge()

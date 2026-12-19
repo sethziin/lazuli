@@ -17,7 +17,7 @@
     <Copyright>Copyright (c) 2026 Lazuli contributors</Copyright>
     <NeutralLanguage>en</NeutralLanguage>
     <!-- versão do app: o script de publicação passa -p:Version=x.y.z; é ela que o atualizador compara -->
-    <Version>1.2.8</Version>
+    <Version>1.2.9</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <RootNamespace>Lazuli.UI</RootNamespace>
     <EmbeddedBackendRoot Condition="'$(EmbeddedBackendRoot)' == ''">$(MSBuildThisFileDirectory)Embedded</EmbeddedBackendRoot>
@@ -77,6 +77,16 @@
     <DefineConstants>$(DefineConstants);BACKEND_ALL</DefineConstants>
     <CetCompat>false</CetCompat>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(Backend)' == 'all' And '$(EmbedBackends)' != 'true'">
+    <_SolaraOutDir>$(MSBuildThisFileDirectory)..\..\backends\Lazuli.Backend.Solara\bin\$(Configuration)\net10.0\</_SolaraOutDir>
+    <_XenoOutDir>$(MSBuildThisFileDirectory)..\..\backends\Lazuli.Backend.Xeno\bin\$(Configuration)\net10.0\</_XenoOutDir>
+    <_MadiumOutDir>$(MSBuildThisFileDirectory)..\..\backends\Lazuli.Backend.Madium\bin\$(Configuration)\net10.0\</_MadiumOutDir>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(Backend)' == 'all' And '$(EmbedBackends)' != 'true'">
+    <ProjectReference Include="..\..\backends\Lazuli.Backend.Solara\Lazuli.Backend.Solara.csproj" ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="..\..\backends\Lazuli.Backend.Xeno\Lazuli.Backend.Xeno.csproj" ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="..\..\backends\Lazuli.Backend.Madium\Lazuli.Backend.Madium.csproj" ReferenceOutputAssembly="false" Private="false" />
+  </ItemGroup>
 
   <!--
     dotnet build/publish -p:Backend=solara = canal "solara": o app sai com o plugin Solara em backends\solara\
@@ -93,13 +103,13 @@
   <ItemGroup Condition="'$(Backend)' == 'solara'">
     <ProjectReference Include="$(SolaraBackendProject)" ReferenceOutputAssembly="false" Private="false" />
   </ItemGroup>
-  <Target Name="BundleSolaraBackend" AfterTargets="Build" Condition="'$(Backend)' == 'solara'">
+  <Target Name="BundleSolaraBackend" AfterTargets="Build" Condition="'$(Backend)' == 'solara' Or ('$(Backend)' == 'all' And '$(EmbedBackends)' != 'true')">
     <ItemGroup>
       <_SolaraFile Include="$(_SolaraOutDir)**\*" Exclude="$(_SolaraOutDir)**\*.pdb;$(_SolaraOutDir)Lazuli.Contracts.*" />
     </ItemGroup>
     <Copy SourceFiles="@(_SolaraFile)" DestinationFiles="@(_SolaraFile->'$(OutDir)backends\solara\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
   </Target>
-  <Target Name="BundleSolaraBackendPublish" AfterTargets="Publish" Condition="'$(Backend)' == 'solara'">
+  <Target Name="BundleSolaraBackendPublish" AfterTargets="Publish" Condition="'$(Backend)' == 'solara' Or ('$(Backend)' == 'all' And '$(EmbedBackends)' != 'true')">
     <ItemGroup>
       <_SolaraPubFile Include="$(_SolaraOutDir)**\*" Exclude="$(_SolaraOutDir)**\*.pdb;$(_SolaraOutDir)Lazuli.Contracts.*" />
     </ItemGroup>
@@ -114,13 +124,13 @@
   <ItemGroup Condition="'$(Backend)' == 'xeno'">
     <ProjectReference Include="$(MSBuildThisFileDirectory)..\..\backends\Lazuli.Backend.Xeno\Lazuli.Backend.Xeno.csproj" ReferenceOutputAssembly="false" Private="false" />
   </ItemGroup>
-  <Target Name="BundleXenoBackend" AfterTargets="Build" Condition="'$(Backend)' == 'xeno'">
+  <Target Name="BundleXenoBackend" AfterTargets="Build" Condition="'$(Backend)' == 'xeno' Or ('$(Backend)' == 'all' And '$(EmbedBackends)' != 'true')">
     <ItemGroup>
       <_XenoFile Include="$(_XenoOutDir)**\*" Exclude="$(_XenoOutDir)**\*.pdb;$(_XenoOutDir)Lazuli.Contracts.*" />
     </ItemGroup>
     <Copy SourceFiles="@(_XenoFile)" DestinationFiles="@(_XenoFile->'$(OutDir)backends\xeno\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
   </Target>
-  <Target Name="BundleXenoBackendPublish" AfterTargets="Publish" Condition="'$(Backend)' == 'xeno'">
+  <Target Name="BundleXenoBackendPublish" AfterTargets="Publish" Condition="'$(Backend)' == 'xeno' Or ('$(Backend)' == 'all' And '$(EmbedBackends)' != 'true')">
     <ItemGroup>
       <_XenoPubFile Include="$(_XenoOutDir)**\*" Exclude="$(_XenoOutDir)**\*.pdb;$(_XenoOutDir)Lazuli.Contracts.*" />
     </ItemGroup>
@@ -135,13 +145,41 @@
   <ItemGroup Condition="'$(Backend)' == 'madium'">
     <ProjectReference Include="$(MSBuildThisFileDirectory)..\..\backends\Lazuli.Backend.Madium\Lazuli.Backend.Madium.csproj" ReferenceOutputAssembly="false" Private="false" />
   </ItemGroup>
-  <Target Name="BundleMadiumBackend" AfterTargets="Build" Condition="'$(Backend)' == 'madium'">
+  <Target Name="BundleMadiumBackend" AfterTargets="Build" Condition="'$(Backend)' == 'madium' Or ('$(Backend)' == 'all' And '$(EmbedBackends)' != 'true')">
     <ItemGroup>
       <_MadiumFile Include="$(_MadiumOutDir)**\*" Exclude="$(_MadiumOutDir)**\*.pdb;$(_MadiumOutDir)Lazuli.Contracts.*" />
     </ItemGroup>
     <Copy SourceFiles="@(_MadiumFile)" DestinationFiles="@(_MadiumFile->'$(OutDir)backends\madium\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
   </Target>
-  <Target Name="BundleMadiumBackendPublish" AfterTargets="Publish" Condition="'$(Backend)' == 'madium'">
+
+  <PropertyGroup Condition="'$(Backend)' == 'quorum-test'">
+    <BaseOutputPath>$(MSBuildThisFileDirectory)..\..\artifacts\quorum-test\</BaseOutputPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Backend)' == 'quorum-test' Or '$(Backend)' == 'all'">
+    <_QuorumTestOutDir>$(MSBuildThisFileDirectory)..\..\backends\Lazuli.Backend.QuorumTest\bin\$(Configuration)\net10.0\</_QuorumTestOutDir>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(Backend)' == 'quorum-test' Or ('$(Backend)' == 'all' And '$(EmbedBackends)' != 'true')">
+    <ProjectReference Include="..\..\backends\Lazuli.Backend.QuorumTest\Lazuli.Backend.QuorumTest.csproj" ReferenceOutputAssembly="false" Private="false" />
+    <!-- Optional offline bundle; normal builds let the selected base prepare its own files on Attach. -->
+    <Content Include="$(MSBuildThisFileDirectory)..\..\.staging\quorum-bin\Bin\**\*" Condition="'$(BundleQuorumNativeFiles)' == 'true'">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      <Link>Bin\%(RecursiveDir)%(Filename)%(Extension)</Link>
+    </Content>
+  </ItemGroup>
+  <Target Name="BundleQuorumTestBackend" AfterTargets="Build" Condition="'$(Backend)' == 'quorum-test' Or ('$(Backend)' == 'all' And '$(EmbedBackends)' != 'true')">
+    <ItemGroup>
+      <_QuorumTestFile Include="$(_QuorumTestOutDir)**\*" Exclude="$(_QuorumTestOutDir)**\*.pdb;$(_QuorumTestOutDir)Lazuli.Contracts.*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_QuorumTestFile)" DestinationFiles="@(_QuorumTestFile->'$(OutDir)backends\quorum-test\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="BundleQuorumBackendPublish" AfterTargets="Publish" Condition="'$(Backend)' == 'quorum-test' Or ('$(Backend)' == 'all' And '$(EmbedBackends)' != 'true')">
+    <ItemGroup>
+      <_QuorumPubFile Include="$(_QuorumTestOutDir)**\*" Exclude="$(_QuorumTestOutDir)**\*.pdb;$(_QuorumTestOutDir)Lazuli.Contracts.*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_QuorumPubFile)" DestinationFiles="@(_QuorumPubFile->'$(PublishDir)backends\quorum-test\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="BundleMadiumBackendPublish" AfterTargets="Publish" Condition="'$(Backend)' == 'madium' Or ('$(Backend)' == 'all' And '$(EmbedBackends)' != 'true')">
     <ItemGroup>
       <_MadiumPubFile Include="$(_MadiumOutDir)**\*" Exclude="$(_MadiumOutDir)**\*.pdb;$(_MadiumOutDir)Lazuli.Contracts.*" />
     </ItemGroup>
@@ -152,11 +190,13 @@
   <ItemGroup>
     <AvaloniaResource Include="Assets\Fonts\*.ttf" />
     <AvaloniaResource Include="Assets\lazuli.ico;Assets\lazuli.png;Assets\default-background.jpg" />
+    <AvaloniaResource Include="Assets\Monthly\*.jpg" />
     <!-- build de lançamento (-p:EmbedSolara=true): o plugin vai DENTRO do exe e é extraído na instalação (veja Services\Installer.cs) -->
     <EmbeddedResource Include="$(EmbeddedBackendRoot)\solara\*" Condition="'$(EmbedSolara)' == 'true' Or '$(EmbedBackends)' == 'true'" LogicalName="plugin/solara/%(Filename)%(Extension)" />
     <!-- exe único com todos os backends (-p:Backend=all -p:EmbedBackends=true): Xeno e Madium são só código nosso (sem arquivos de terceiros) -->
     <EmbeddedResource Include="$(EmbeddedBackendRoot)\xeno\*" Condition="'$(EmbedBackends)' == 'true'" LogicalName="plugin/xeno/%(Filename)%(Extension)" />
     <EmbeddedResource Include="$(EmbeddedBackendRoot)\madium\*" Condition="'$(EmbedBackends)' == 'true'" LogicalName="plugin/madium/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="$(EmbeddedBackendRoot)\quorum-test\*" Condition="'$(EmbedBackends)' == 'true'" LogicalName="plugin/quorum-test/%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>

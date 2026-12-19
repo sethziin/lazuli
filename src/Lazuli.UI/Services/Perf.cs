@@ -24,6 +24,13 @@ public static class Perf
         _ => IsLowEndHardware(),
     };
 
+    // Animated backgrounds stay static on modest hardware even with a manually selected theme.
+    internal static bool AnimateBackground(AppSettings settings) =>
+        ShouldAnimateBackground(settings.PerformanceMode, IsLowEndHardware(), Program.UsingSoftware);
+
+    internal static bool ShouldAnimateBackground(string mode, bool lowEnd, bool softwareRenderer) =>
+        mode != Lite && !lowEnd && !softwareRenderer;
+
     /// <summary>
     /// Liga/desliga os efeitos (animações, transições, sombras) numa janela: os estilos de efeito só valem em
     /// janelas com a classe "fx". Também ajusta o interruptor global das animações feitas por código.

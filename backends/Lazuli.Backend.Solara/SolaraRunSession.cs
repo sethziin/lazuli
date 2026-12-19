@@ -38,7 +38,7 @@ public sealed class SolaraRunSession : IRunSession
         // como o launcher oficial, usa a pasta do exe para as duas coisas
         _workDir = Path.GetDirectoryName(Environment.ProcessPath) ?? dataDirectory;
         _updater = new SolaraUpdater(Path.Combine(backendDirectory, "SolaraV3.dll"), Path.Combine(dataDirectory, "dll"));
-        // já na abertura, em segundo plano: baixa a DLL do site oficial (se faltar) para o primeiro Attach não esperar
+        // Warm only the selected Solara backend; other plugins stay on demand.
         _ = Task.Run(async () => { await Task.Delay(1500); await _updater.PrefetchAsync(); });
     }
 
@@ -386,7 +386,13 @@ public sealed class SolaraRunSession : IRunSession
             using (p)
             {
                 string? folder = null;
+                // MainModule pode não expor o caminho de outro Roblox por diferenças de elevação.
+                // Use o caminho do processo como fallback antes de declarar incompatibilidade.
                 try { folder = Path.GetFileName(Path.GetDirectoryName(p.MainModule?.FileName)); } catch { }
+                if (folder is not { Length: > 0 })
+                {
+                    try { folder = Path.GetFileName(Path.GetDirectoryName(p.StartInfo.FileName)); } catch { }
+                }
                 if (folder is not { Length: > 0 } || !folder.StartsWith("version-", StringComparison.OrdinalIgnoreCase)) { matching++; continue; } // não deu para ler: deixa a DLL decidir
                 if (folder.Equals(supported, StringComparison.OrdinalIgnoreCase)) matching++;
                 else if (!wrong.Contains(folder)) wrong.Add(folder);
