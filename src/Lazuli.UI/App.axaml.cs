@@ -47,6 +47,9 @@ public partial class App : Application
             if (ThemeManager.ExperimentalTransparentPreview) previewSettings.BackgroundImage = null;
             var previewImages = Path.Combine(Path.GetTempPath(), $"Lazuli-preview-{Guid.NewGuid():N}");
             ThemeManager.Attach(previewSettings, previewImages);
+            // LAZULI_PREVIEW_IMAGE=<arquivo>: prévia com esta imagem de fundo (medir GIF); LAZULI_PREVIEW_EDITOR=1 abre no editor
+            if (Environment.GetEnvironmentVariable("LAZULI_PREVIEW_IMAGE") is { Length: > 0 } previewImage)
+                previewSettings.BackgroundImage = ThemeManager.ImportImage(previewImage, out _);
             previewDesktop.Exit += (_, _) =>
             {
                 ThemeManager.CleanOldImages(null);
@@ -57,6 +60,7 @@ public partial class App : Application
             var previewVm = new MainViewModel(new MockScriptLibrary(), new MockRunSession(), previewSettings)
                 { PersistenceEnabled = false };
             if (Environment.GetEnvironmentVariable("LAZULI_PREVIEW_SETTINGS") == "1") previewVm.SettingsOpen = true;
+            if (Environment.GetEnvironmentVariable("LAZULI_PREVIEW_EDITOR") == "1") previewVm.HomeOpen = false;
             previewDesktop.MainWindow = new MainWindow { DataContext = previewVm };
             base.OnFrameworkInitializationCompleted();
             return;
@@ -169,7 +173,7 @@ public partial class App : Application
 
     /// <summary>
     /// Abre a splash primeiro; a janela principal é montada por trás e entra quando fica pronta
-    /// (a splash fica pelo menos ~1 s para não piscar), então a splash some com fade.
+    /// (a splash fica pelo menos ~0,35 s para não piscar), então a splash some com fade.
     /// </summary>
     private static void ShowWithSplash(IClassicDesktopStyleApplicationLifetime desktop, Func<MainWindow> build)
     {
@@ -178,7 +182,7 @@ public partial class App : Application
         splash.Opened += async (_, _) =>
         {
             var clock = System.Diagnostics.Stopwatch.StartNew();
-            await Task.Delay(120); // deixa a splash desenhar antes do trabalho pesado
+            await Task.Delay(50); // deixa a splash desenhar antes do trabalho pesado
 
             // procura atualização em paralelo com a montagem da janela principal (não atrasa a abertura)
             Task<UpdateInfo?>? check = null;
@@ -188,15 +192,14 @@ public partial class App : Application
                 check = CheckForUpdateAsync();
             }
             var main = build();
-            var wait = 700 - (int)clock.ElapsedMilliseconds;
+            var wait = 350 - (int)clock.ElapsedMilliseconds;
             if (wait > 0) await Task.Delay(wait);
 
-            // dá até ~2,5 s para a resposta chegar antes de abrir; se demorar (rede lenta), o app abre e a oferta aparece depois
+            // resposta que já chegou é oferecida antes de abrir; senão o app abre sem esperar a rede e a oferta aparece por cima
             var late = false;
             if (check is not null)
             {
-                var grace = Math.Max(0, 2500 - (int)clock.ElapsedMilliseconds);
-                if (await Task.WhenAny(check, Task.Delay(grace)) == check)
+                if (check.IsCompleted)
                 {
                     if (check.Result is { } info)
                     {
@@ -319,6 +322,9 @@ public partial class App : Application
             if (Has("killarmed")) { _ = vm.KillAllCommand.ExecuteAsync(null); await Task.Delay(500); }
             if (Has("dirty") || Has("confirm")) { var t = vm.Tabs[1]; t.Content += "-- editado\n"; }
             await vm.RunCommand.ExecuteAsync(null);
+            if (Has("diskconflict")) { vm.DiskConflictText = "“loops.lua” was changed by another program. Overwrite it with this tab, or reload it and lose the changes made here?"; vm.DiskConflictOpen = true; }
+            if (Has("attaching")) vm.IsAttaching = true;
+            if (Has("collapsed")) vm.Settings.SidebarCollapsed = true;
             if (Has("palette")) vm.OpenPalette();
             if (Has("menu")) vm.OpenTabMenu(vm.Tabs[1], 170, 46);
             if (Has("confirm")) vm.CloseTabCommand.Execute(vm.Tabs[1]);
@@ -332,10 +338,13 @@ public partial class App : Application
                 if (Has("versionbusy")) { vm.VersionBusy = true; vm.VersionProgress = 42; vm.VersionProgressText = "Downloading… 95 of 226 MB"; }
                 vm.VersionOpen = true;
             }
-            if (Has("toast")) vm.ShowToast("Salvo · loops.lua");
+            if (Has("toast")) vm.ShowToast("Saved · loops.lua");
             if (Has("search")) window.OpenSearch();
             if (Has("rename")) vm.BeginRenameCommand.Execute(vm.Tabs[1]);
             if (Has("home")) { vm.HomeOpen = true; await vm.RefreshHomeCommand.ExecuteAsync(null); await Task.Delay(300); }
+
+            if (Has("hub")) { vm.ShowHubCommand.Execute(null); await Task.Delay(4000); }
+            if (Has("autoexec")) vm.ShowAutoExecCommand.Execute(null);
 
             Window target = window;
             if (Has("splash"))

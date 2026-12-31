@@ -14,10 +14,10 @@
         <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Center">
           <Image Source="avares://Lazuli/Assets/lazuli.png" Width="64" Height="64" RenderOptions.BitmapInterpolationMode="HighQuality" />
         </StackPanel>
-        <TextBlock x:Name="StatusText" Classes="faint" Text="Starting…" FontSize="11.5" HorizontalAlignment="Center" />
+        <TextBlock x:Name="StatusText" Classes="faint" Text="Starting…" FontSize="12" HorizontalAlignment="Center" />
       </StackPanel>
 
-      <TextBlock x:Name="VersionText" Grid.Row="1" Classes="faint" Text="" FontSize="10.5" HorizontalAlignment="Center"
+      <TextBlock x:Name="VersionText" Grid.Row="1" Classes="faint" Text="" FontSize="12" HorizontalAlignment="Center"
                  Margin="0,0,0,14" />
       <ProgressBar Grid.Row="1" Classes="splash" IsIndeterminate="True" VerticalAlignment="Bottom" />
     </Grid>

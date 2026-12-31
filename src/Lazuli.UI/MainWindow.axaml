@@ -1,4 +1,4 @@
-<Window xmlns="https://github.com/avaloniaui"
+<Window ToolTip.ServiceEnabled="False" xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ae="https://github.com/avaloniaui/avaloniaedit"
         xmlns:chrome="using:Avalonia.Controls.Chrome"
@@ -17,8 +17,6 @@
         WindowDecorations="BorderOnly">
 
   <Panel>
-  <!-- imagem de fundo (Configurações > Appearance): fica atrás de tudo; as superfícies a cobrem com a opacidade escolhida -->
-  <Image x:Name="BgImage" IsVisible="False" Stretch="UniformToFill" IsHitTestVisible="False" />
   <Grid x:Name="RootGrid" RowDefinitions="44,*,Auto">
 
     <!-- Barra do topo única: marca · abas · Attach · controles da janela -->
@@ -34,7 +32,7 @@
       </StackPanel>
 
       <!-- Abas + "+" colado na última aba. Com muitas abas, a lista rola e o "+" fica fixo à direita dela. -->
-      <Border x:Name="TabsHost" Grid.Column="1" ClipToBounds="True">
+      <Border x:Name="TabsHost" Grid.Column="1" ClipToBounds="True" IsVisible="{Binding EditorShown}">
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Stretch">
           <ListBox x:Name="TabsList" Classes="tabs" ItemsSource="{Binding Tabs}" SelectedItem="{Binding SelectedTab}"
                    VerticalAlignment="Stretch"
@@ -71,32 +69,29 @@
           </Button>
         </StackPanel>
       </Border>
+      <!-- Esmaece a borda esquerda das abas quando a lista rola para mostrar a aba ativa: sem isso, uma aba parcialmente
+           fora de vista (ex.: "Main") tem a letra cortada no meio pelo ClipToBounds do TabsHost. -->
+      <Border Grid.Column="1" Width="14" HorizontalAlignment="Left" IsHitTestVisible="False" IsVisible="{Binding EditorShown}"
+              Background="{StaticResource Chrome}">
+        <!-- OpacityMask (em vez de cor no degradê) acompanha o Chrome sem precisar ligar a cor dinamicamente -->
+        <Border.OpacityMask>
+          <LinearGradientBrush StartPoint="0%,50%" EndPoint="100%,50%">
+            <GradientStop Offset="0" Color="White" />
+            <GradientStop Offset="1" Color="Transparent" />
+          </LinearGradientBrush>
+        </Border.OpacityMask>
+      </Border>
 
-      <!-- Encerrar Roblox + Attach -->
-      <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" Margin="8,0,12,0" VerticalAlignment="Center">
-        <Button Classes="ghost" Width="30" Height="30" Command="{Binding OpenSettingsCommand}" AutomationProperties.Name="Settings" IsVisible="{Binding IsSimple}">
-          <local:Ico Data="{StaticResource IconSettings}" Width="17" Height="17" />
-        </Button>
-        <Button Classes="attach kill" Classes.armed="{Binding KillArmed}" Command="{Binding KillAllCommand}" IsVisible="{Binding CanKill}">
+      <!-- Painéis (liga/desliga) + ações sem lugar próprio na tela -->
+      <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" Margin="8,0,12,0" VerticalAlignment="Center">
+        <Button Classes="attach kill" Classes.armed="{Binding KillArmed}" Command="{Binding KillAllCommand}" IsVisible="{Binding ShowTopKill}">
           <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-            <local:Ico Data="{StaticResource IconPower}" Width="16" Height="16" />
-            <TextBlock Text="{Binding KillLabel}" FontWeight="SemiBold" VerticalAlignment="Center"
-                       Foreground="{Binding $parent[Button].Foreground}" />
+            <local:Ico Data="{StaticResource IconPower}" Width="15" Height="15" />
+            <TextBlock Text="{Binding KillLabel}" VerticalAlignment="Center" Foreground="{Binding $parent[Button].Foreground}" />
           </StackPanel>
         </Button>
-        <Button Classes="attach" IsVisible="{Binding !IsSimple}"
-                Classes.on="{Binding IsAttached}"
-                Command="{Binding AttachCommand}" IsEnabled="{Binding CanAttach}">
-          <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-            <Viewbox Width="14" Height="14" VerticalAlignment="Center">
-              <Canvas Width="24" Height="24">
-                <Path Classes="glyph" Data="{StaticResource IconLink}" IsVisible="{Binding !IsAttached}" />
-                <Path Classes="glyph" Data="{StaticResource IconCheck}" IsVisible="{Binding IsAttached}" />
-              </Canvas>
-            </Viewbox>
-            <TextBlock Text="{Binding AttachLabel}" FontWeight="SemiBold" VerticalAlignment="Center"
-                       Foreground="{Binding $parent[Button].Foreground}" />
-          </StackPanel>
+        <Button Classes="ghost panel" Classes.on="{Binding SettingsOpen}" Command="{Binding OpenSettingsCommand}" AutomationProperties.Name="Settings" IsVisible="{Binding IsSimple}">
+          <local:Ico Data="{StaticResource IconSettings}" Width="16" Height="16" />
         </Button>
       </StackPanel>
 
@@ -117,54 +112,68 @@
     <Grid Grid.Row="1" ColumnDefinitions="Auto,Auto,*">
 
       <Border Grid.Column="0" Background="{StaticResource Chrome}" IsVisible="{Binding ShowActivityRail}" />
-      <!-- Barra de atividades -->
-      <DockPanel Grid.Column="0" Margin="0,6" Width="52" IsVisible="{Binding ShowActivityRail}">
-        <Button DockPanel.Dock="Bottom" Classes="rail" Command="{Binding OpenSettingsCommand}" AutomationProperties.Name="Settings">
-          <local:Ico Data="{StaticResource IconSettings}" Width="16" Height="16" />
-        </Button>
-        <StackPanel Spacing="2">
+      <!-- Barra lateral: páginas em cima, painéis (liga/desliga) embaixo delas, configurações no rodapé -->
+      <DockPanel Grid.Column="0" Classes="rail" Classes.collapsed="{Binding Settings.SidebarCollapsed}" LastChildFill="False" IsVisible="{Binding ShowActivityRail}">
+        <StackPanel DockPanel.Dock="Top" Spacing="2">
           <Button Classes="rail" Classes.on="{Binding HomeOpen}" Command="{Binding ShowHomeCommand}" AutomationProperties.Name="Home">
-            <Panel>
-              <Border Classes="railmark" />
-              <local:Ico Data="{StaticResource IconHome}" Width="16" Height="16" />
-            </Panel>
+            <Grid ColumnDefinitions="Auto,*,Auto">
+              <local:Ico Data="{StaticResource IconHome}" Width="17" Height="17" />
+              <TextBlock Grid.Column="1" Classes="label" Text="Home" Foreground="{Binding $parent[Button].Foreground}" />
+            </Grid>
           </Button>
           <Button Classes="rail" Classes.on="{Binding EditorActive}" Command="{Binding ShowEditorCommand}" AutomationProperties.Name="Editor">
-            <Panel>
-              <Border Classes="railmark" />
-              <local:Ico Data="{StaticResource IconCode}" Width="16" Height="16" />
-            </Panel>
+            <Grid ColumnDefinitions="Auto,*,Auto">
+              <local:Ico Data="{StaticResource IconCode}" Width="17" Height="17" />
+              <TextBlock Grid.Column="1" Classes="label" Text="Editor" Foreground="{Binding $parent[Button].Foreground}" />
+            </Grid>
           </Button>
           <Button Classes="rail" Classes.on="{Binding HubOpen}" Command="{Binding ShowHubCommand}" AutomationProperties.Name="Script Hub">
-            <Panel>
-              <Border Classes="railmark" />
-              <local:Ico Data="{StaticResource IconGrid}" Width="16" Height="16" />
-            </Panel>
+            <Grid ColumnDefinitions="Auto,*,Auto">
+              <local:Ico Data="{StaticResource IconGrid}" Width="17" Height="17" />
+              <TextBlock Grid.Column="1" Classes="label" Text="Script Hub" Foreground="{Binding $parent[Button].Foreground}" />
+            </Grid>
           </Button>
           <Button Classes="rail" Classes.on="{Binding AutoExecOpen}" Command="{Binding ShowAutoExecCommand}" AutomationProperties.Name="Auto-execute">
-            <Panel>
-              <Border Classes="railmark" />
-              <local:Ico Data="{StaticResource IconBolt}" Width="16" Height="16" />
-            </Panel>
+            <Grid ColumnDefinitions="Auto,*,Auto">
+              <local:Ico Data="{StaticResource IconBolt}" Width="17" Height="17" />
+              <TextBlock Grid.Column="1" Classes="label" Text="Auto-execute" Foreground="{Binding $parent[Button].Foreground}" />
+            </Grid>
           </Button>
-          <Border Classes="hline" Margin="14,6" />
-          <Button Classes="rail" Classes.on="{Binding LibraryOpen}" Command="{Binding ToggleLibraryCommand}" AutomationProperties.Name="Scripts">
-            <Panel>
-              <Border Classes="railmark" />
-              <local:Ico Data="{StaticResource IconFiles}" Width="16" Height="16" />
-            </Panel>
+          <Border Classes="hline" Margin="10,8" />
+          <Button Classes="rail toggle" Classes.on="{Binding LibraryOpen}" Command="{Binding ToggleLibraryCommand}" AutomationProperties.Name="Scripts">
+            <Grid ColumnDefinitions="Auto,*,Auto">
+              <local:Ico Data="{StaticResource IconFiles}" Width="17" Height="17" />
+              <TextBlock Grid.Column="1" Classes="label" Text="Scripts" Foreground="{Binding $parent[Button].Foreground}" />
+              <Ellipse Grid.Column="2" Classes="mark" />
+            </Grid>
           </Button>
-          <Button Classes="rail" Classes.on="{Binding ConsoleOpen}" Command="{Binding ToggleConsoleCommand}" AutomationProperties.Name="Output">
-            <Panel>
-              <Border Classes="railmark" />
-              <local:Ico Data="{StaticResource IconTerminal}" Width="16" Height="16" />
-            </Panel>
+          <Button Classes="rail toggle" Classes.on="{Binding ClientsOpen}" Command="{Binding ToggleClientsCommand}" AutomationProperties.Name="Roblox clients" IsVisible="{Binding CanListClients}">
+            <Grid ColumnDefinitions="Auto,*,Auto">
+              <local:Ico Data="{StaticResource IconMonitor}" Width="17" Height="17" />
+              <TextBlock Grid.Column="1" Classes="label" Text="Clients" Foreground="{Binding $parent[Button].Foreground}" />
+              <Ellipse Grid.Column="2" Classes="mark" />
+            </Grid>
           </Button>
-          <Button Classes="rail" Classes.on="{Binding ClientsOpen}" Command="{Binding ToggleClientsCommand}" AutomationProperties.Name="Roblox clients" IsVisible="{Binding CanListClients}">
-            <Panel>
-              <Border Classes="railmark" />
-              <local:Ico Data="{StaticResource IconMonitor}" Width="16" Height="16" />
-            </Panel>
+          <Button Classes="rail toggle" Classes.on="{Binding ConsoleOpen}" Command="{Binding ToggleConsoleCommand}" AutomationProperties.Name="Output">
+            <Grid ColumnDefinitions="Auto,*,Auto">
+              <local:Ico Data="{StaticResource IconTerminal}" Width="17" Height="17" />
+              <TextBlock Grid.Column="1" Classes="label" Text="Output" Foreground="{Binding $parent[Button].Foreground}" />
+              <Ellipse Grid.Column="2" Classes="mark" />
+            </Grid>
+          </Button>
+        </StackPanel>
+        <StackPanel DockPanel.Dock="Bottom" Spacing="2">
+          <Button Classes="rail" Command="{Binding ToggleSidebarCommand}" AutomationProperties.Name="Toggle sidebar">
+            <Grid ColumnDefinitions="Auto,*,Auto">
+              <local:Ico Data="{StaticResource IconSidebar}" Width="17" Height="17" />
+              <TextBlock Grid.Column="1" Classes="label" Text="Collapse" Foreground="{Binding $parent[Button].Foreground}" />
+            </Grid>
+          </Button>
+          <Button Classes="rail" Command="{Binding OpenSettingsCommand}" AutomationProperties.Name="Settings">
+            <Grid ColumnDefinitions="Auto,*,Auto">
+              <local:Ico Data="{StaticResource IconSettings}" Width="17" Height="17" />
+              <TextBlock Grid.Column="1" Classes="label" Text="Settings" Foreground="{Binding $parent[Button].Foreground}" />
+            </Grid>
           </Button>
         </StackPanel>
       </DockPanel>
@@ -175,9 +184,9 @@
         <Grid ColumnDefinitions="Auto,Auto,*">
 
           <!-- Scripts (fechado por padrão) -->
-          <DockPanel x:Name="LibraryPanel" Grid.Column="0" Width="232" Background="{StaticResource Panel}" IsVisible="{Binding LibraryOpen}">
+          <DockPanel x:Name="LibraryPanel" Grid.Column="0" Width="232" Background="{StaticResource Panel}" IsVisible="{Binding LibraryVisible}">
             <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Height="40" Margin="16,0,8,0">
-              <TextBlock Classes="section" Text="SCRIPTS" VerticalAlignment="Center" />
+              <TextBlock Classes="section" Text="Scripts" VerticalAlignment="Center" />
               <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
                 <Button Classes="ghost" Width="26" Height="26" Command="{Binding ReloadLibraryCommand}" AutomationProperties.Name="Reload scripts">
                   <local:Ico Data="{StaticResource IconRefresh}" Width="15" Height="15" />
@@ -204,18 +213,18 @@
                     <Path Data="{StaticResource IconFile}" Stroke="{StaticResource Faint}" StrokeThickness="1.7"
                           StrokeLineCap="Round" StrokeJoin="Round" Stretch="Uniform" Width="13" Height="13" Margin="0,0,10,0" />
                     <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                    <TextBlock Grid.Column="2" Classes="faint" Text="{Binding Tag}" FontSize="11" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="2" Classes="faint" Text="{Binding Tag}" FontSize="12" VerticalAlignment="Center" />
                   </Grid>
                 </DataTemplate>
               </ListBox.ItemTemplate>
             </ListBox>
           </DockPanel>
           <!-- Clientes: Roblox abertos, onde executar e encerrar (divide o espaço com Scripts) -->
-          <DockPanel x:Name="ClientsPanel" Grid.Column="0" Width="268" Background="{StaticResource Panel}" IsVisible="{Binding ClientsOpen}">
+          <DockPanel x:Name="ClientsPanel" Grid.Column="0" Width="268" Background="{StaticResource Panel}" IsVisible="{Binding ClientsVisible}">
             <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Height="40" Margin="16,0,8,0">
               <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                <TextBlock Classes="section" Text="ROBLOX" VerticalAlignment="Center" />
-                <TextBlock Classes="faint" FontSize="11" Text="{Binding ClientsCountText}" VerticalAlignment="Center" />
+                <TextBlock Classes="section" Text="Roblox" VerticalAlignment="Center" />
+                <TextBlock Classes="faint" FontSize="12" Text="{Binding ClientsCountText}" VerticalAlignment="Center" />
               </StackPanel>
               <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
                 <Button Classes="ghost" Width="26" Height="26" Command="{Binding SelectAllClientsCommand}" AutomationProperties.Name="Select all clients"
@@ -261,12 +270,13 @@
                             <StackPanel Orientation="Horizontal" Spacing="7">
                               <Ellipse Classes="dot" Width="7" Height="7" Fill="{Binding StatusBrush}" VerticalAlignment="Center" />
                               <TextBlock Text="{Binding Title}" FontWeight="Medium" VerticalAlignment="Center" />
-                              <TextBlock Classes="faint" FontFamily="{StaticResource Mono}" FontSize="11"
+                              <TextBlock Classes="faint" FontFamily="{StaticResource Mono}" FontSize="12"
                                          Text="{Binding PidText}" VerticalAlignment="Center" />
                             </StackPanel>
-                            <TextBlock Classes="muted" FontSize="11.5" Text="{Binding Detail}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Classes="muted" FontSize="12" Text="{Binding Detail}" TextTrimming="CharacterEllipsis" />
                           </StackPanel>
                           <Button Grid.Column="2" Classes="ghost rowkill" Width="26" Height="26" VerticalAlignment="Center"
+                                  AutomationProperties.Name="Close this Roblox client"
                                   Command="{Binding $parent[Window].((vm:MainViewModel)DataContext).KillClientCommand}"
                                   CommandParameter="{Binding}">
                             <local:Ico Data="{StaticResource IconPower}" Width="15" Height="15" />
@@ -279,10 +289,20 @@
               </Panel>
             </ScrollViewer>
           </DockPanel>
-          <Border Grid.Column="1" Classes="vline" IsVisible="{Binding SideOpen}" />
+          <Border Grid.Column="1" Classes="vline" IsVisible="{Binding SideVisible}" />
 
           <!-- Editor -->
-          <Grid Grid.Column="2" RowDefinitions="*,Auto,Auto" Background="{StaticResource Editor}">
+          <Grid x:Name="WorkGrid" Grid.Column="2" RowDefinitions="*,0,0" Background="{StaticResource Editor}">
+
+          <!-- Linhas 1 e 2 (divisor e Output) têm altura 0 com o Output fechado; quem abre é UpdateConsoleRows no code-behind. -->
+          <!-- Imagem de fundo: só na Home e, com véu mais forte, atrás do código. Todo o resto da janela é sólido. -->
+          <Panel x:Name="BgHost" Grid.Row="0" ClipToBounds="True" IsVisible="False" IsHitTestVisible="False">
+            <Image x:Name="BgImage" Stretch="UniformToFill" />
+            <Border x:Name="BgVeil" Background="{StaticResource Editor}" />
+          </Panel>
+
+          <!-- Área elástica: editor + barra de ações + telas cheias (Home/Hub/Auto-execute/Settings). O divisor abaixo só mexe no Output; esta área absorve a diferença pela linha "*". -->
+          <Grid Grid.Row="0" RowDefinitions="*,Auto">
 
             <ae:TextEditor x:Name="Editor" Grid.Row="0"
                            Background="Transparent" Foreground="#D8DBE2" IsVisible="{Binding EditorShown}"
@@ -290,16 +310,17 @@
                            FontSize="{Binding Settings.EditorFontSize}"
                            WordWrap="{Binding Settings.WordWrap}"
                            ShowLineNumbers="{Binding Settings.ShowLineNumbers}"
-                           LineNumbersForeground="#454957"
+                           LineNumbersForeground="{StaticResource LineNumber}"
                            HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
                            Padding="4,12,0,0" />
 
             <!-- Barra de ações: Executar + ferramentas do arquivo -->
-            <Border Grid.Row="1" Background="{StaticResource Lift}" IsVisible="{Binding EditorShown}">
+            <Border x:Name="ActionBar" Classes="actionbar" Grid.Row="1" Background="{StaticResource Panel}" IsVisible="{Binding EditorShown}">
               <DockPanel>
                 <Border DockPanel.Dock="Top" Classes="hline" />
                 <Grid ColumnDefinitions="*,Auto" Height="46" Margin="14,0">
                   <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <local:AttachButton />
                     <Button Classes="primary" Padding="16,0"
                             Command="{Binding RunCommand}" IsEnabled="{Binding CanRun}">
                       <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
@@ -312,52 +333,43 @@
                                    Foreground="{Binding $parent[Button].Foreground}" />
                       </StackPanel>
                     </Button>
-                    <Border Classes="vline" Height="18" Margin="8,0" VerticalAlignment="Center" />
-                    <Button Classes="ghost" Height="30" Padding="10,0" Command="{Binding OpenFileCommand}">
+                    <Button Classes="ghost" Height="30" Padding="10,0" Command="{Binding OpenFileCommand}" AutomationProperties.Name="Open">
                       <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
                         <local:Ico Data="{StaticResource IconOpen}" Width="16" Height="16" />
-                        <TextBlock Text="Open" Foreground="{Binding $parent[Button].Foreground}" />
+                        <TextBlock Classes="optional" Text="Open" Foreground="{Binding $parent[Button].Foreground}" />
                       </StackPanel>
                     </Button>
-                    <Button Classes="ghost" Height="30" Padding="10,0" Command="{Binding SaveCommand}">
+                    <Button Classes="ghost" Height="30" Padding="10,0" Command="{Binding SaveCommand}" AutomationProperties.Name="Save">
                       <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
                         <local:Ico Data="{StaticResource IconSave}" Width="16" Height="16" />
-                        <TextBlock Text="Save" Foreground="{Binding $parent[Button].Foreground}" />
+                        <TextBlock Classes="optional" Text="Save" Foreground="{Binding $parent[Button].Foreground}" />
                       </StackPanel>
                     </Button>
-                    <Button Classes="ghost" Height="30" Padding="10,0" Command="{Binding ClearEditorCommand}">
+                    <Button Classes="ghost" Height="30" Padding="10,0" Command="{Binding ClearEditorCommand}" AutomationProperties.Name="Clear">
                       <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
                         <local:Ico Data="{StaticResource IconTrash}" Width="16" Height="16" />
-                        <TextBlock Text="Clear" Foreground="{Binding $parent[Button].Foreground}" />
+                        <TextBlock Classes="optional" Text="Clear" Foreground="{Binding $parent[Button].Foreground}" />
                       </StackPanel>
                     </Button>
-                    <Button Classes="secondary" Height="30" Padding="10,0" Command="{Binding InspectScriptCommand}" IsVisible="{Binding !IsSimple}">
-                      <TextBlock Text="Inspect" />
+                    <Button Classes="ghost" Height="30" Padding="10,0" Command="{Binding InspectScriptCommand}" IsVisible="{Binding !IsSimple}" AutomationProperties.Name="Inspect">
+                      <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                        <local:Ico Data="{StaticResource IconSearch}" Width="16" Height="16" />
+                        <TextBlock Classes="optional" Text="Inspect" Foreground="{Binding $parent[Button].Foreground}" />
+                      </StackPanel>
                     </Button>
                   </StackPanel>
                   <!-- Paleta de comandos -->
-                  <!-- layout simples: o Attach fica aqui embaixo, à direita -->
-                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" IsVisible="{Binding IsSimple}">
-                    <Button Classes="ghost" Classes.on="{Binding ConsoleOpen}" Height="30" Padding="10,0" Command="{Binding ToggleConsoleCommand}" AutomationProperties.Name="Output">
-                      <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
-                        <local:Ico Data="{StaticResource IconTerminal}" Width="16" Height="16" />
-                        <TextBlock Text="Output" Foreground="{Binding $parent[Button].Foreground}" />
-                      </StackPanel>
-                    </Button>
-                    <Button Classes="attach" Classes.on="{Binding IsAttached}" Command="{Binding AttachCommand}" IsEnabled="{Binding CanAttach}">
-                      <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                        <local:Ico Data="{StaticResource IconLink}" Width="15" Height="15" IsVisible="{Binding !IsAttached}" />
-                        <local:Ico Data="{StaticResource IconCheck}" Width="15" Height="15" IsVisible="{Binding IsAttached}" />
-                        <TextBlock Text="{Binding AttachLabel}" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{Binding $parent[Button].Foreground}" />
-                      </StackPanel>
-                    </Button>
-                  </StackPanel>
+                  <!-- layout simples: o Output abre por aqui (no detalhado, pela barra do topo) -->
+                  <Button Grid.Column="1" Classes="ghost" Classes.on="{Binding ConsoleOpen}" Height="30" Padding="10,0" IsVisible="{Binding IsSimple}" Command="{Binding ToggleConsoleCommand}" AutomationProperties.Name="Output">
+                    <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                      <local:Ico Data="{StaticResource IconTerminal}" Width="16" Height="16" />
+                      <TextBlock Classes="optional" Text="Output" Foreground="{Binding $parent[Button].Foreground}" />
+                    </StackPanel>
+                  </Button>
                   <Button x:Name="PaletteBtn" Grid.Column="1" Classes="ghost" Height="30" Padding="10,0" IsVisible="{Binding !IsSimple}">
                     <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
-                      <TextBlock Text="Commands" Foreground="{Binding $parent[Button].Foreground}" />
-                      <Border BorderBrush="{StaticResource LineStrong}" BorderThickness="1" CornerRadius="3" Padding="5,1">
-                        <TextBlock Classes="faint" FontSize="11" Text="Ctrl K" />
-                      </Border>
+                      <TextBlock Classes="optional" Text="Commands" Foreground="{Binding $parent[Button].Foreground}" />
+                      <TextBlock Classes="faint" FontSize="12" Text="Ctrl K" VerticalAlignment="Center" />
                     </StackPanel>
                   </Button>
                 </Grid>
@@ -370,15 +382,16 @@
                 <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,14">
                   <StackPanel Spacing="3" VerticalAlignment="Center">
                     <TextBlock Text="Script Hub" FontSize="20" FontWeight="SemiBold" />
-                    <TextBlock Classes="faint" FontSize="11.5" Text="Powered by ScriptBlox.com" />
+                    <TextBlock Classes="faint" FontSize="12" Text="Powered by ScriptBlox.com" />
                   </StackPanel>
                   <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <local:AttachButton Classes="quiet" />
                     <Panel>
                       <TextBox Classes="search" Width="250" MaxLength="100" Text="{Binding HubQuery}" PlaceholderText="Search scripts" />
                       <local:Ico Data="{StaticResource IconSearch}" Width="14" Height="14" Brush="{StaticResource Faint}"
                                  HorizontalAlignment="Left" Margin="11,0,0,0" IsHitTestVisible="False" />
                     </Panel>
-                    <Button Classes="ghost" Width="30" Height="30" Command="{Binding RefreshHubCommand}">
+                    <Button Classes="ghost" Width="30" Height="30" Command="{Binding RefreshHubCommand}" AutomationProperties.Name="Refresh script hub">
                       <local:Ico Data="{StaticResource IconRefresh}" Width="15" Height="15" />
                     </Button>
                   </StackPanel>
@@ -391,7 +404,7 @@
                   </ItemsControl.ItemsPanel>
                   <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="vm:HubCategory">
-                      <Button Classes="chip" Classes.on="{Binding IsSelected}" Height="28" Padding="14,0" FontSize="12.5" Content="{Binding Name}"
+                      <Button Classes="chip" Classes.on="{Binding IsSelected}" Height="28" Padding="14,0" FontSize="12" Content="{Binding Name}"
                               Command="{Binding $parent[Window].((vm:MainViewModel)DataContext).SelectHubCategoryCommand}" CommandParameter="{Binding}" />
                     </DataTemplate>
                   </ItemsControl.ItemTemplate>
@@ -406,9 +419,9 @@
                         </ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate>
                           <DataTemplate x:DataType="vm:HubItem">
-                            <Border Classes="client" Width="236" Margin="0,0,12,12" Padding="0" ClipToBounds="True">
+                            <Border Width="212" Margin="0,0,12,20">
                               <StackPanel>
-                                <Border Height="112" Background="{StaticResource Active}" ClipToBounds="True">
+                                <Border Height="113" CornerRadius="8" Background="{StaticResource Active}" ClipToBounds="True">
                                   <Panel>
                                     <TextBlock Text="{Binding Initial}" FontSize="34" FontWeight="SemiBold" Foreground="{StaticResource Faint}"
                                                HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding !HasImage}" />
@@ -420,16 +433,16 @@
                                     </StackPanel>
                                   </Panel>
                                 </Border>
-                                <StackPanel Margin="12,10,12,12" Spacing="9">
+                                <StackPanel Margin="0,10,0,0" Spacing="10">
                                   <StackPanel Spacing="2">
                                     <TextBlock Text="{Binding Title}" FontWeight="SemiBold" LineHeight="18" TextTrimming="CharacterEllipsis" />
-                                    <TextBlock Classes="muted" FontSize="11.5" LineHeight="16" Text="{Binding Game}" TextTrimming="CharacterEllipsis" />
-                                    <TextBlock Classes="faint" FontSize="11.5" LineHeight="16" Text="{Binding ViewsText, StringFormat='{}{0} views'}" />
+                                    <TextBlock Classes="muted" FontSize="12" LineHeight="16" Text="{Binding Game}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Classes="faint" FontSize="12" LineHeight="16" Text="{Binding ViewsText, StringFormat='{}{0} views'}" />
                                   </StackPanel>
                                   <Grid ColumnDefinitions="*,6,*">
-                                    <Button Classes="primary" Height="28" Padding="0" HorizontalAlignment="Stretch" Content="Execute"
+                                    <Button Classes="secondary" Height="28" MinWidth="0" Padding="0" HorizontalAlignment="Stretch" Content="Execute"
                                             Command="{Binding $parent[Window].((vm:MainViewModel)DataContext).ExecuteHubItemCommand}" CommandParameter="{Binding}" />
-                                    <Button Grid.Column="2" Classes="secondary" Height="28" MinWidth="0" Padding="0" HorizontalAlignment="Stretch" Content="Open"
+                                    <Button Grid.Column="2" Classes="ghost" Height="28" Padding="0" HorizontalAlignment="Stretch" Content="Open"
                                             Command="{Binding $parent[Window].((vm:MainViewModel)DataContext).OpenHubItemCommand}" CommandParameter="{Binding}" />
                                   </Grid>
                                 </StackPanel>
@@ -464,34 +477,35 @@
                 <Grid ColumnDefinitions="*,Auto">
                   <StackPanel Spacing="4" Margin="0,0,16,0">
                     <TextBlock Text="Auto-execute" FontSize="20" FontWeight="SemiBold" />
-                    <TextBlock Classes="faint" FontSize="12" TextWrapping="Wrap" Text="Scripts in your Autoexec folder run automatically after every Attach, in alphabetical order." />
+                    <TextBlock Classes="faint" FontSize="12" TextWrapping="Wrap" Text="Scripts in the Autoexec folder run after every Attach, in alphabetical order." />
                   </StackPanel>
                   <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <local:AttachButton Classes="quiet" />
                     <Button Classes="secondary" Content="Refresh" Command="{Binding RefreshAutoExecCommand}" />
                     <Button Classes="secondary" Content="Open folder" Command="{Binding OpenAutoExecFolderCommand}" />
                   </StackPanel>
                 </Grid>
-                <Border Background="{StaticResource Lift}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8"
+                <Border Background="{StaticResource Lift}" CornerRadius="8"
                         IsVisible="{Binding HasAutoExecScripts}">
                   <ItemsControl ItemsSource="{Binding AutoExecScripts}">
                     <ItemsControl.ItemTemplate>
                       <DataTemplate x:DataType="vm:AutoExecItem">
                         <Grid ColumnDefinitions="Auto,*,Auto" Height="44" Margin="14,0">
                           <local:Ico Data="{StaticResource IconFile}" Width="15" Height="15" Brush="{StaticResource Faint}" Margin="0,0,12,0" />
-                          <TextBlock Grid.Column="1" Text="{Binding Name}" FontFamily="{StaticResource Mono}" FontSize="12.5" VerticalAlignment="Center"
+                          <TextBlock Grid.Column="1" Text="{Binding Name}" FontFamily="{StaticResource Mono}" FontSize="12" VerticalAlignment="Center"
                                      TextTrimming="CharacterEllipsis" />
-                          <ToggleSwitch Grid.Column="2" IsChecked="{Binding Enabled}" OnContent="" OffContent="" VerticalAlignment="Center" AutomationProperties.Name="{Binding Name}" />
+                          <CheckBox Grid.Column="2" Classes="toggle" IsChecked="{Binding Enabled}" AutomationProperties.Name="{Binding Name}" />
                         </Grid>
                       </DataTemplate>
                     </ItemsControl.ItemTemplate>
                   </ItemsControl>
                 </Border>
-                <Border Background="{StaticResource Lift}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="18,16"
+                <Border Background="{StaticResource Lift}" CornerRadius="8" Padding="16"
                         IsVisible="{Binding NoAutoExecScripts}">
                   <TextBlock Classes="muted" TextWrapping="Wrap"
-                             Text="No scripts yet. Press Open folder and drop .lua files in it (name them 01-, 02-… to control the order). They run after the next Attach." />
+                             Text="No scripts yet. Open the folder and drop .lua files in it." />
                 </Border>
-                <TextBlock Classes="section" Text="OPTIONS" Margin="0,6,0,0" />
+                <TextBlock Classes="section" Text="Options" Margin="0,6,0,0" />
                 <StackPanel Spacing="10">
                   <CheckBox Content="Run auto-execute scripts after every Attach" IsChecked="{Binding Settings.AutoExecEnabled}" />
                   <CheckBox Content="Auto-attach when Roblox opens" IsChecked="{Binding Settings.AutoAttach}" />
@@ -501,34 +515,18 @@
 
             <!-- Home (tela inicial): cobre o editor e a barra dele; o Output continua embaixo -->
             <Panel Grid.Row="0" Grid.RowSpan="2" IsVisible="{Binding HomeVisible}" ClipToBounds="True">
-              <StackPanel Margin="28,18,28,16" Spacing="14" MaxWidth="980" HorizontalAlignment="Stretch">
+              <StackPanel Margin="28,20,28,16" Spacing="20" MaxWidth="980" HorizontalAlignment="Stretch">
 
                 <!-- cabeçalho -->
                 <Grid ColumnDefinitions="*,Auto">
-                  <StackPanel Spacing="6">
-                    <TextBlock Text="Home" FontSize="20" FontWeight="SemiBold" />
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                      <Ellipse Classes="dot" Width="7" Height="7" Fill="{Binding StatusDot}" VerticalAlignment="Center" />
-                      <TextBlock FontSize="12" FontWeight="Medium" Text="{Binding ConnectionText}" Foreground="{Binding ConnectionBrush}" />
-                      <TextBlock Classes="faint" FontSize="12" Text="·" />
-                      <TextBlock Classes="muted" FontSize="12" Text="{Binding BackendLabel}" />
-                    </StackPanel>
-                  </StackPanel>
+                  <TextBlock Text="Home" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center" />
                   <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <local:AttachButton Classes="quiet" />
                     <Button Classes="secondary" Command="{Binding OpenRobloxCommand}">
                       <StackPanel Orientation="Horizontal" Spacing="8">
                         <local:Ico Data="{StaticResource IconMonitor}" Width="15" Height="15" />
                         <TextBlock Text="Open Roblox" Foreground="{Binding $parent[Button].Foreground}" />
                       </StackPanel>
-                    </Button>
-                    <Button Classes="secondary" Command="{Binding NewScriptFromHomeCommand}">
-                      <StackPanel Orientation="Horizontal" Spacing="8">
-                        <local:Ico Data="{StaticResource IconPlus}" Width="15" Height="15" />
-                        <TextBlock Text="New script" Foreground="{Binding $parent[Button].Foreground}" />
-                      </StackPanel>
-                    </Button>
-                    <Button Classes="ghost" Width="30" Height="30" Command="{Binding RefreshHomeCommand}">
-                      <local:Ico Data="{StaticResource IconRefresh}" Width="15" Height="15" />
                     </Button>
                   </StackPanel>
                 </Grid>
@@ -537,9 +535,8 @@
 
                 <!-- último jogo -->
                 <StackPanel Spacing="8">
-                  <TextBlock Classes="section" Text="LAST GAME" />
-                  <Border IsVisible="{Binding NoGames}" Background="{StaticResource Lift}" BorderBrush="{StaticResource Line}"
-                          BorderThickness="1" CornerRadius="8" Padding="20">
+                  <TextBlock Classes="section" Text="Last game" />
+                  <Border IsVisible="{Binding NoGames}" Background="{StaticResource Lift}" CornerRadius="8" Padding="20">
                     <StackPanel Spacing="4">
                       <TextBlock Text="No recent games" FontWeight="Medium" />
                       <TextBlock Classes="muted" FontSize="12" Text="Join a game on Roblox and it shows up here." TextWrapping="Wrap" />
@@ -547,7 +544,7 @@
                   </Border>
                   <Panel IsVisible="{Binding HasLastGame}">
                   <Border DataContext="{Binding LastGame}" x:DataType="vm:RecentGame"
-                          Background="{StaticResource Lift}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="12">
+                          Background="{StaticResource Lift}" CornerRadius="8" Padding="12">
                     <Grid ColumnDefinitions="Auto,*">
                       <Border Width="96" Height="96" CornerRadius="8" ClipToBounds="True" Background="{StaticResource Active}">
                         <Panel>
@@ -557,8 +554,8 @@
                         </Panel>
                       </Border>
                       <StackPanel Grid.Column="1" Margin="18,2,0,0" Spacing="4">
-                        <TextBlock Text="{Binding Name}" FontSize="18" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                        <TextBlock Classes="muted" FontSize="12.5" Text="{Binding Creator}" />
+                        <TextBlock Text="{Binding Name}" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Classes="muted" FontSize="12" Text="{Binding Creator}" />
                         <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,2,0,0">
                           <TextBlock Classes="faint" FontSize="12" Text="{Binding PlayedText, StringFormat='Played {0}'}" />
                           <TextBlock Classes="faint" FontSize="12" Text="·" IsVisible="{Binding HasPlaying}" />
@@ -583,7 +580,7 @@
 
                 <!-- recentes -->
                 <StackPanel Spacing="8" IsVisible="{Binding HasRecentGames}">
-                  <TextBlock Classes="section" Text="RECENTLY PLAYED" />
+                  <TextBlock Classes="section" Text="Recently played" />
                   <ItemsControl ItemsSource="{Binding RecentGames}">
                     <ItemsControl.ItemsPanel>
                       <ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate>
@@ -593,15 +590,15 @@
                         <Button Classes="ghost" Width="118" Padding="5" Margin="0,0,8,0" HorizontalContentAlignment="Stretch"
                                 Command="{Binding $parent[Window].((vm:MainViewModel)DataContext).JoinGameCommand}" CommandParameter="{Binding}">
                           <StackPanel Spacing="6">
-                            <Border Width="108" Height="108" CornerRadius="6" ClipToBounds="True" Background="{StaticResource Active}">
+                            <Border Width="108" Height="108" CornerRadius="8" ClipToBounds="True" Background="{StaticResource Active}">
                               <Panel>
                                 <TextBlock Text="{Binding Initial}" FontSize="32" FontWeight="SemiBold" Foreground="{StaticResource Faint}"
                                            HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding !HasIcon}" />
                                 <Image Source="{Binding Icon}" Stretch="UniformToFill" />
                               </Panel>
                             </Border>
-                            <TextBlock Text="{Binding Name}" FontWeight="Medium" FontSize="12.5" TextTrimming="CharacterEllipsis" />
-                            <TextBlock Classes="faint" FontSize="11.5" Text="{Binding PlayedText}" />
+                            <TextBlock Text="{Binding Name}" FontWeight="Medium" FontSize="12" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Classes="faint" FontSize="12" Text="{Binding PlayedText}" />
                           </StackPanel>
                         </Button>
                       </DataTemplate>
@@ -617,11 +614,16 @@
             <!-- Configurações: cobrem a área de trabalho (Home, Editor ou Hub); ao fechar, volta ao que estava -->
             <local:SettingsView x:Name="SettingsPanel" Grid.Row="0" Grid.RowSpan="2" IsVisible="{Binding SettingsOpen}" />
 
+          </Grid>
+
+            <!-- Divisor arrastável: ajusta só a altura do Output; o editor absorve a diferença. -->
+            <GridSplitter Grid.Row="1" Classes="hsplit" Height="9" Margin="0,-4" ZIndex="1" HorizontalAlignment="Stretch"
+                          ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" IsVisible="{Binding ConsoleVisible}" AutomationProperties.Name="Resize output panel" />
+
             <!-- Output (fechado por padrão) -->
-            <DockPanel x:Name="ConsolePanel" Grid.Row="2" Height="170" IsVisible="{Binding ConsoleOpen}" Background="{StaticResource Lift}">
-              <Border DockPanel.Dock="Top" Classes="hline" />
+            <DockPanel x:Name="ConsolePanel" Grid.Row="2" IsVisible="{Binding ConsoleVisible}" Background="{StaticResource Panel}">
               <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,*,Auto" Height="36" Margin="16,0,8,0">
-                <TextBlock Classes="section" Text="OUTPUT" VerticalAlignment="Center" Margin="0,0,16,0" />
+                <TextBlock Classes="section" Text="Output" VerticalAlignment="Center" Margin="0,0,16,0" />
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                   <Button Classes="chip" Classes.on="{Binding ShowInfo}" Command="{Binding ToggleInfoCommand}">
                     <TextBlock Text="Info" Foreground="{Binding $parent[Button].Foreground}" />
@@ -646,7 +648,9 @@
                 </StackPanel>
               </Grid>
               <ScrollViewer x:Name="ConsoleScroll" Padding="16,0,16,10">
-                <ItemsControl Classes="log" ItemsSource="{Binding Console}">
+                <ItemsControl x:Name="ConsoleList" Classes="log" ItemsSource="{Binding Console}">
+                  <!-- só as linhas à mostra viram controles: o Output guarda até 1200 -->
+                  <ItemsControl.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                   <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="vm:ConsoleItem">
                       <StackPanel Classes="logline" Orientation="Horizontal" Spacing="14" Margin="0,2">
@@ -664,50 +668,31 @@
       </Border>
     </Grid>
 
-    <!-- Status -->
-    <Border Grid.Row="2" Background="{StaticResource Chrome}" IsVisible="{Binding IsSimple}" />
-    <Border Grid.Row="2" Classes="hline" VerticalAlignment="Top" IsVisible="{Binding IsSimple}" />
-    <Grid Grid.Row="2" ColumnDefinitions="*,Auto" Margin="14,0" Height="32" IsVisible="{Binding IsSimple}">
-      <Grid ColumnDefinitions="7,Auto,Auto,Auto,Auto,Auto,*" VerticalAlignment="Center">
-        <Ellipse Classes="dot" Width="7" Height="7" Fill="{Binding StatusDot}" VerticalAlignment="Center" />
-        <TextBlock Grid.Column="1" Margin="8,0,0,0" FontSize="11.5" FontWeight="Medium" Text="{Binding ConnectionText}" Foreground="{Binding ConnectionBrush}" TextTrimming="CharacterEllipsis" MaxWidth="150" VerticalAlignment="Center" />
-        <TextBlock Grid.Column="2" Margin="8,0,0,0" Classes="faint" Text="·" VerticalAlignment="Center" />
-        <TextBlock Grid.Column="3" Margin="8,0,0,0" Classes="muted" Text="{Binding BackendStatusLabel}" IsVisible="{Binding ShowBackendStatusLabel}" VerticalAlignment="Center" />
-        <TextBlock Grid.Column="4" Margin="8,0,0,0" Classes="faint" Text="·" IsVisible="{Binding ShowBackendStatusLabel}" VerticalAlignment="Center" />
-        <TextBlock Grid.Column="5" Margin="8,0,0,0" Classes="muted" Text="{Binding Status}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+    <!-- Rodapé: estado à esquerda, posição e ferramentas do editor à direita -->
+    <Border Grid.Row="2" Background="{StaticResource Chrome}" />
+    <Border Grid.Row="2" Classes="hline" VerticalAlignment="Top" />
+    <Grid Grid.Row="2" Classes="statusbar" ColumnDefinitions="*,Auto" Margin="16,0" Height="30">
+      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" VerticalAlignment="Center">
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <Ellipse Classes="dot" Width="7" Height="7" Fill="{Binding StatusDot}" VerticalAlignment="Center" />
+          <TextBlock FontWeight="Medium" Text="{Binding ConnectionText}" Foreground="{Binding ConnectionBrush}" IsVisible="{Binding ShowConnectionText}" VerticalAlignment="Center" />
+          <TextBlock Classes="muted" Text="{Binding BackendStatusLabel}" IsVisible="{Binding ShowBackendStatusLabel}" VerticalAlignment="Center" />
+        </StackPanel>
+        <TextBlock Grid.Column="1" Classes="faint" Text="{Binding Status}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
       </Grid>
-      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-        <TextBlock x:Name="SimpleCaretText" Classes="muted" FontSize="11.5" Text="Ln 1, Col 1" VerticalAlignment="Center" />
-        <TextBlock Classes="muted" FontSize="11.5" Text="UTF-8" VerticalAlignment="Center" />
-        <TextBlock Classes="muted" FontSize="11.5" Text="Lua" VerticalAlignment="Center" />
-      </StackPanel>
-    </Grid>
-    <Border Grid.Row="2" Background="{StaticResource Chrome}" IsVisible="{Binding !IsSimple}" />
-    <Border Grid.Row="2" Classes="hline" VerticalAlignment="Top" IsVisible="{Binding !IsSimple}" />
-    <Grid Grid.Row="2" ColumnDefinitions="*,Auto" Margin="14,0" Height="32" IsVisible="{Binding !IsSimple}">
-      <Grid ColumnDefinitions="7,Auto,Auto,Auto,Auto,Auto,*,Auto" VerticalAlignment="Center">
-        <Ellipse Classes="dot" Width="7" Height="7" Fill="{Binding StatusDot}" VerticalAlignment="Center" />
-        <TextBlock Grid.Column="1" Margin="8,0,0,0" FontSize="11.5" FontWeight="Medium" Text="{Binding ConnectionText}" Foreground="{Binding ConnectionBrush}" TextTrimming="CharacterEllipsis" MaxWidth="150" VerticalAlignment="Center" />
-        <TextBlock Grid.Column="2" Margin="8,0,0,0" Classes="faint" Text="·" VerticalAlignment="Center" />
-        <TextBlock Grid.Column="3" Margin="8,0,0,0" Classes="muted" Text="{Binding BackendStatusLabel}" IsVisible="{Binding ShowBackendStatusLabel}" VerticalAlignment="Center" />
-        <TextBlock Grid.Column="4" Margin="8,0,0,0" Classes="faint" Text="·" IsVisible="{Binding ShowBackendStatusLabel}" VerticalAlignment="Center" />
-        <TextBlock Grid.Column="5" Margin="8,0,0,0" Classes="muted" Text="{Binding Status}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-        <Button Grid.Column="7" Classes="ghost" Width="24" Height="24" Margin="8,0,0,0" Padding="0" Command="{Binding CopyAttachReportCommand}" IsVisible="{Binding HasAttachReport}" AutomationProperties.Name="Copy attach report">
-          <local:Ico Data="{StaticResource IconCopy}" Width="12" Height="12" />
-        </Button>
-      </Grid>
-      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-        <Button Classes="ghost" Height="24" Padding="4,0" Command="{Binding ShowEditorIssuesCommand}">
-          <TextBlock Classes="muted" FontSize="10.5" Text="{Binding EditorDiagnosticsSummary}" MaxWidth="160" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-        </Button>
-        <ComboBox x:Name="FunctionPicker" Width="130" Height="24" FontSize="10.5" ItemsSource="{Binding EditorFunctions}" SelectedIndex="0">
-          <ComboBox.ItemTemplate>
-            <DataTemplate x:DataType="vm:EditorFunctionItem"><TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" /></DataTemplate>
-          </ComboBox.ItemTemplate>
-        </ComboBox>
-        <TextBlock x:Name="CaretText" Classes="muted" FontSize="11.5" Text="Ln 1, Col 1" VerticalAlignment="Center" />
-        <TextBlock Classes="muted" FontSize="11.5" Text="UTF-8" VerticalAlignment="Center" />
-        <TextBlock Classes="muted" FontSize="11.5" Text="Lua" VerticalAlignment="Center" />
+      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12" Margin="12,0,0,0" VerticalAlignment="Center">
+        <StackPanel Orientation="Horizontal" Spacing="12" IsVisible="{Binding ShowEditorTools}">
+          <Button Classes="ghost" Height="24" Padding="6,0" Command="{Binding ShowEditorIssuesCommand}" IsVisible="{Binding HasEditorIssues}">
+            <TextBlock Classes="muted" Text="{Binding EditorDiagnosticsSummary}" VerticalAlignment="Center" />
+          </Button>
+          <ComboBox x:Name="FunctionPicker" Width="160" Height="22" ItemsSource="{Binding EditorFunctions}" SelectedIndex="0"
+                    IsVisible="{Binding HasEditorFunctions}" AutomationProperties.Name="Jump to function">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:EditorFunctionItem"><TextBlock Text="{Binding Label}" FontSize="12" TextTrimming="CharacterEllipsis" /></DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+        </StackPanel>
+        <TextBlock x:Name="CaretText" Classes="muted" Text="Ln 1, Col 1" IsVisible="{Binding EditorShown}" VerticalAlignment="Center" />
       </StackPanel>
     </Grid>
   </Grid>
@@ -716,11 +701,11 @@
 
   <!-- Soltar arquivos para abrir -->
   <Border IsVisible="{Binding DropHint}" IsHitTestVisible="False" Background="#E60E0E10" Margin="0,44,0,0">
-    <Border Margin="22" BorderBrush="{StaticResource AccentLine}" BorderThickness="1" CornerRadius="6">
+    <Border Margin="22" BorderBrush="{StaticResource AccentLine}" BorderThickness="1" CornerRadius="8">
       <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10">
         <Path Data="{StaticResource IconOpen}" Stroke="{StaticResource Muted}" StrokeThickness="1.6" StrokeLineCap="Round"
               StrokeJoin="Round" Stretch="Uniform" Width="34" Height="34" HorizontalAlignment="Center" />
-        <TextBlock Text="Drop to open" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center" />
+        <TextBlock Text="Drop to open" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" />
         <TextBlock Classes="faint" Text=".lua and text files, one per tab" HorizontalAlignment="Center" />
       </StackPanel>
     </Border>
@@ -733,17 +718,17 @@
             Margin="{Binding TabMenuMargin}">
       <StackPanel Spacing="1">
         <Button Classes="menuitem" Command="{Binding MenuRenameCommand}" IsEnabled="{Binding MenuCanEdit}">
-          <Grid ColumnDefinitions="*,Auto"><TextBlock Text="Rename" /><TextBlock Grid.Column="1" Classes="faint" FontSize="11.5" Text="F2" /></Grid>
+          <Grid ColumnDefinitions="*,Auto"><TextBlock Text="Rename" /><TextBlock Grid.Column="1" Classes="faint" FontSize="12" Text="F2" /></Grid>
         </Button>
         <Button Classes="menuitem" Command="{Binding MenuDuplicateCommand}">
           <TextBlock Text="Duplicate" />
         </Button>
         <Button Classes="menuitem" Command="{Binding MenuSaveCommand}">
-          <Grid ColumnDefinitions="*,Auto"><TextBlock Text="Save" /><TextBlock Grid.Column="1" Classes="faint" FontSize="11.5" Text="Ctrl+S" /></Grid>
+          <Grid ColumnDefinitions="*,Auto"><TextBlock Text="Save" /><TextBlock Grid.Column="1" Classes="faint" FontSize="12" Text="Ctrl+S" /></Grid>
         </Button>
         <Border Classes="hline" Margin="6,3" />
         <Button Classes="menuitem" Command="{Binding MenuCloseCommand}" IsEnabled="{Binding MenuCanEdit}">
-          <Grid ColumnDefinitions="*,Auto"><TextBlock Text="Close" /><TextBlock Grid.Column="1" Classes="faint" FontSize="11.5" Text="Ctrl+W" /></Grid>
+          <Grid ColumnDefinitions="*,Auto"><TextBlock Text="Close" /><TextBlock Grid.Column="1" Classes="faint" FontSize="12" Text="Ctrl+W" /></Grid>
         </Button>
         <Button Classes="menuitem" Command="{Binding MenuCloseOthersCommand}">
           <TextBlock Text="Close others" />
@@ -757,12 +742,28 @@
     <Border Background="#99000000" />
     <Border Classes="card" Width="410" Padding="22" HorizontalAlignment="Center" VerticalAlignment="Center">
       <StackPanel Spacing="6">
-        <TextBlock Text="{Binding ConfirmTitle}" FontSize="15" FontWeight="SemiBold" />
+        <TextBlock Text="{Binding ConfirmTitle}" FontSize="16" FontWeight="SemiBold" />
         <TextBlock Classes="muted" TextWrapping="Wrap" Text="{Binding ConfirmText}" />
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,18,0,0">
           <Button Classes="secondary" Content="Cancel" Command="{Binding ConfirmCancelCommand}" />
-          <Button Classes="secondary" Content="Discard" Command="{Binding ConfirmDiscardCommand}" />
+          <Button Classes="secondary danger" Content="Discard" Command="{Binding ConfirmDiscardCommand}" />
           <Button Classes="secondary default" Content="Save" Command="{Binding ConfirmSaveCommand}" />
+        </StackPanel>
+      </StackPanel>
+    </Border>
+  </Grid>
+
+  <!-- O arquivo da aba mudou fora do app -->
+  <Grid x:Name="DiskConflictLayer" IsVisible="{Binding DiskConflictOpen}">
+    <Border Background="#99000000" />
+    <Border Classes="card" Width="410" Padding="22" HorizontalAlignment="Center" VerticalAlignment="Center">
+      <StackPanel Spacing="6">
+        <TextBlock Text="File changed on disk" FontSize="16" FontWeight="SemiBold" />
+        <TextBlock Classes="muted" TextWrapping="Wrap" Text="{Binding DiskConflictText}" />
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,18,0,0">
+          <Button Classes="secondary" Content="Cancel" Command="{Binding DiskConflictCancelCommand}" />
+          <Button Classes="secondary" Content="Reload" Command="{Binding DiskConflictReloadCommand}" />
+          <Button Classes="secondary danger" Content="Overwrite" Command="{Binding DiskConflictOverwriteCommand}" />
         </StackPanel>
       </StackPanel>
     </Border>
@@ -773,12 +774,12 @@
     <Border Background="#99000000" />
     <Border Classes="card" Width="410" Padding="22" HorizontalAlignment="Center" VerticalAlignment="Center">
       <StackPanel Spacing="6">
-        <TextBlock Text="{Binding VersionTitle}" FontSize="15" FontWeight="SemiBold" />
+        <TextBlock Text="{Binding VersionTitle}" FontSize="16" FontWeight="SemiBold" />
         <TextBlock Classes="muted" TextWrapping="Wrap" Text="{Binding VersionText}" />
         <StackPanel Spacing="6" Margin="0,10,0,0" IsVisible="{Binding VersionBusy}">
           <ProgressBar Minimum="0" Maximum="100" Value="{Binding VersionProgress}" Height="4" MinHeight="4"
                        Foreground="{StaticResource Accent}" Background="{StaticResource Line}" CornerRadius="2" />
-          <TextBlock Classes="faint" FontSize="11.5" Text="{Binding VersionProgressText}" />
+          <TextBlock Classes="faint" FontSize="12" Text="{Binding VersionProgressText}" />
         </StackPanel>
         <TextBlock TextWrapping="Wrap" Foreground="#F0928A" Text="{Binding VersionError}"
                    IsVisible="{Binding VersionError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
@@ -805,7 +806,7 @@
             <DataTemplate x:DataType="vm:PaletteCommand">
               <Grid ColumnDefinitions="*,Auto">
                 <TextBlock Text="{Binding Title}" VerticalAlignment="Center" />
-                <TextBlock Grid.Column="1" Classes="faint" FontSize="11.5" Text="{Binding Shortcut}" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" Classes="faint" FontSize="12" Text="{Binding Shortcut}" VerticalAlignment="Center" />
               </Grid>
             </DataTemplate>
           </ListBox.ItemTemplate>
@@ -880,7 +881,7 @@
             <local:Ico Data="{StaticResource IconClose}" Width="13" Height="13" />
           </Button>
         </Grid>
-        <TextBlock Grid.Row="1" Classes="faint" FontFamily="{StaticResource Mono}" FontSize="10.5" Text="{Binding InspectionHash}" TextWrapping="Wrap" />
+        <TextBlock Grid.Row="1" Classes="faint" FontFamily="{StaticResource Mono}" FontSize="12" Text="{Binding InspectionHash}" TextWrapping="Wrap" />
         <TextBlock Grid.Row="2" Classes="muted" TextWrapping="Wrap" Text="{Binding InspectionSummary}" />
         <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto">
           <StackPanel Spacing="7">
@@ -895,7 +896,7 @@
                         <TextBlock Grid.Column="1" Classes="faint" Text="{Binding Lines}" />
                       </Grid>
                       <TextBlock FontFamily="{StaticResource Mono}" Text="{Binding Indicator}" Foreground="{StaticResource Accent}" TextWrapping="Wrap" />
-                      <TextBlock Classes="muted" FontSize="11.5" Text="{Binding Detail}" TextWrapping="Wrap" />
+                      <TextBlock Classes="muted" FontSize="12" Text="{Binding Detail}" TextWrapping="Wrap" />
                     </StackPanel>
                   </Border>
                 </DataTemplate>
@@ -912,7 +913,7 @@
 
   <!-- Toast -->
   <Border Classes="toast" Classes.show="{Binding ToastVisible}" HorizontalAlignment="Center" VerticalAlignment="Bottom"
-          Margin="0,0,0,48" IsHitTestVisible="False">
+          Margin="0,0,0,92" IsHitTestVisible="False">
     <TextBlock Text="{Binding ToastText}" />
   </Border>
   </Panel>

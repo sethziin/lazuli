@@ -104,8 +104,9 @@ public partial class MainWindow : Window
         Opened += (_, _) => Motion.WindowOpen(this);
         Opened += (_, _) => Program.MarkUiReady();
         ThemeManager.BackgroundChanged += UpdateBackground;
-        void SyncBackgroundAnimation() => ThemeManager.SetBackgroundAnimationVisible(IsVisible && WindowState != WindowState.Minimized);
         Opened += (_, _) => SyncBackgroundAnimation();
+        Activated += (_, _) => SyncBackgroundAnimation();
+        Deactivated += (_, _) => SyncBackgroundAnimation();
         PropertyChanged += (_, change) =>
         {
             if (change.Property == WindowStateProperty || change.Property == IsVisibleProperty) SyncBackgroundAnimation();
@@ -155,7 +156,6 @@ public partial class MainWindow : Window
         {
             var position = $"Ln {area.Caret.Line}, Col {area.Caret.Column}";
             CaretText.Text = position;
-            SimpleCaretText.Text = position;
         };
         Editor.TextChanged += (_, _) =>
         {
@@ -174,6 +174,7 @@ public partial class MainWindow : Window
             Editor.Focus();
             FunctionPicker.SelectedIndex = 0;
         };
+        ActionBar.SizeChanged += (_, e) => ActionBar.Classes.Set("compact", e.NewSize.Width < 780);
         CompletionBox.TextChanged += (_, _) => RefreshCompletions();
         CompletionBox.KeyDown += OnCompletionKeyDown;
         CompletionList.Tapped += (_, _) => ApplySelectedCompletion();
@@ -241,6 +242,12 @@ public partial class MainWindow : Window
             if (_vm is null) return;
             _vm.PropertyChanged += OnVmChanged;
             _vm.Settings.PropertyChanged += OnSettingsChanged;
+            // a lista é refeita a cada análise e isso limpa a seleção: volta ao "Jump to function…" em vez de ficar em branco
+            _vm.EditorFunctions.CollectionChanged += (_, _) => Dispatcher.UIThread.Post(() =>
+            {
+                if (FunctionPicker.SelectedIndex < 0 && FunctionPicker.ItemCount > 0) FunctionPicker.SelectedIndex = 0;
+            });
+            UpdateConsoleRows();
             _vm.EditorReloadRequested += () => LoadTab(_vm.SelectedTab, syncCurrentContent: false);
             _vm.OpenFileRequested += () => _ = OpenFilesAsync();
             _vm.FindRequested += OpenSearch;
@@ -251,7 +258,7 @@ public partial class MainWindow : Window
             _vm.CopyAttachReportRequested += text => _ = CopyTextAsync(text, "Attach report copied");
             _vm.NavigateToLineRequested += NavigateToLine;
             _vm.SaveHandler = SaveTabAsync;
-            _vm.Console.CollectionChanged += (_, _) => Dispatcher.UIThread.Post(() => ConsoleScroll.ScrollToEnd());
+            _vm.Console.CollectionChanged += (_, _) => ScrollConsoleToEnd();
             Perf.Apply(this, _vm.Settings);
             UpdateEditorWorkIntervals();
             RestoreWindowState();
@@ -306,6 +313,7 @@ public partial class MainWindow : Window
         {
             if (_completionOpen) CloseCompletion();
             else if (_vm.PaletteOpen) { _vm.ClosePalette(); FocusEditor(); }
+            else if (_vm.DiskConflictOpen) _vm.DiskConflictCancelCommand.Execute(null);
             else if (_vm.ConfirmOpen) _vm.ConfirmCancelCommand.Execute(null);
             else if (_vm.VersionOpen) { if (!_vm.VersionBusy) _vm.VersionCloseCommand.Execute(null); }
             else if (_vm.TabMenuOpen) _vm.CloseTabMenuCommand.Execute(null);
@@ -317,7 +325,7 @@ public partial class MainWindow : Window
         }
 
         if (e.Key == Key.F2 && !ctrl) { _vm.BeginRenameCommand.Execute(null); e.Handled = true; return; }
-        if (!ctrl || _vm.ConfirmOpen || _vm.VersionOpen) return;
+        if (!ctrl || _vm.DiskConflictOpen || _vm.ConfirmOpen || _vm.VersionOpen) return;
 
         SyncEditorContent();
 
@@ -417,7 +425,7 @@ public partial class MainWindow : Window
     {
         if (_vm is null) return false;
         if (ReferenceEquals(_loadedTab, tab)) SyncEditorContent();
-        if (!forceDialog && tab.FilePath is { } existing) return _vm.WriteTab(tab, existing);
+        if (!forceDialog && tab.FilePath is { } existing) return await _vm.SaveExistingAsync(tab);
 
         var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
         {
@@ -434,7 +442,7 @@ public partial class MainWindow : Window
     {
         if (_vm is null || Clipboard is not { } cb) return;
         await cb.SetTextAsync(_vm.ConsoleText);
-        _vm.ShowToast("Output copiado");
+        _vm.ShowToast("Output copied");
     }
 
     private async Task CopyTextAsync(string text, string toast)
@@ -601,7 +609,12 @@ public partial class MainWindow : Window
     {
         var img = ThemeManager.Background;
         BgImage.Source = img;
-        BgImage.IsVisible = img is not null;
+        var shown = img is not null && _vm?.BackgroundShown == true;
+        BgHost.IsVisible = shown;
+        // atrás do código o véu deixa passar só um terço do que a Home mostra: a imagem vira só um clima
+        var dim = Math.Clamp(double.IsFinite(_vm?.Settings.ImageDim ?? 0.85) ? _vm?.Settings.ImageDim ?? 0.85 : 0.85, ThemeManager.MinDim, ThemeManager.MaxDim);
+        BgVeil.Opacity = 1 - (1 - dim) * (_vm?.EditorShown == true ? 0.2 : 0.6);
+        SyncBackgroundAnimation();
         var blur = Math.Clamp(double.IsFinite(_vm?.Settings.ImageBlur ?? 0) ? _vm?.Settings.ImageBlur ?? 0 : 0, 0, 16);
         if (blur > 0.5)
         {
@@ -612,6 +625,46 @@ public partial class MainWindow : Window
             else BgImage.Effect = new Avalonia.Media.BlurEffect { Radius = blur };
         }
         else if (BgImage.Effect is not null) BgImage.Effect = null;
+    }
+
+    /// <summary>GIF só anima na Home e com a janela em foco: atrás do código ele mal aparece, e durante o jogo só gastaria CPU.</summary>
+    private void SyncBackgroundAnimation()
+    {
+#if DEBUG
+        // LAZULI_PREVIEW_ANIMATE=1: anima mesmo sem foco (medir memória do GIF)
+        if (Environment.GetEnvironmentVariable("LAZULI_PREVIEW_ANIMATE") == "1") { ThemeManager.SetBackgroundAnimationVisible(true); return; }
+#endif
+        ThemeManager.SetBackgroundAnimationVisible(IsVisible && WindowState != WindowState.Minimized && IsActive && _vm?.HomeVisible == true);
+    }
+
+    private bool _consoleScrollQueued;
+
+    /// <summary>Uma rolagem por quadro, por mais linhas que cheguem juntas; com o Output fechado, nenhuma.</summary>
+    private void ScrollConsoleToEnd()
+    {
+        if (_consoleScrollQueued || _vm?.ConsoleVisible != true) return;
+        _consoleScrollQueued = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            _consoleScrollQueued = false;
+            if (_vm is { ConsoleVisible: true, Console.Count: > 0 } vm) ConsoleList.ScrollIntoView(vm.Console.Count - 1);
+            ConsoleScroll.ScrollToEnd();
+        }, DispatcherPriority.Background);
+    }
+
+    private double _consoleHeight = 170;
+
+    /// <summary>Output fechado = divisor e painel com altura 0 (uma linha de altura fixa continuaria reservando o espaço). Ao reabrir, volta à altura que o usuário deixou.</summary>
+    private void UpdateConsoleRows()
+    {
+        var open = _vm?.ConsoleVisible == true;
+        var splitter = WorkGrid.RowDefinitions[1];
+        var row = WorkGrid.RowDefinitions[2];
+        if (!open && row.Height is { IsAbsolute: true, Value: > 0 }) _consoleHeight = row.Height.Value;
+        splitter.Height = new GridLength(open ? 1 : 0);
+        row.MinHeight = open ? 90 : 0;
+        row.Height = new GridLength(open ? _consoleHeight : 0);
+        WorkGrid.RowDefinitions[0].MinHeight = open ? 120 : 0;
     }
 
     private void UpdateTaskbarBadge()
@@ -745,6 +798,9 @@ public partial class MainWindow : Window
             case nameof(MainViewModel.StatusDot):
                 UpdateTaskbarBadge();
                 break;
+            case nameof(MainViewModel.ConsoleVisible): UpdateConsoleRows(); ScrollConsoleToEnd(); break;
+            case nameof(MainViewModel.BackgroundShown): UpdateBackground(); break;
+            case nameof(MainViewModel.EditorShown): UpdateBackground(); break;
             case nameof(MainViewModel.LibraryOpen) when vm.LibraryOpen:
                 Dispatcher.UIThread.Post(() => Motion.FadeIn(LibraryPanel, 140), DispatcherPriority.Loaded);
                 break;
@@ -753,6 +809,9 @@ public partial class MainWindow : Window
                 break;
             case nameof(MainViewModel.ConsoleOpen) when vm.ConsoleOpen:
                 Dispatcher.UIThread.Post(() => Motion.FadeIn(ConsolePanel, 140), DispatcherPriority.Loaded);
+                break;
+            case nameof(MainViewModel.DiskConflictOpen) when vm.DiskConflictOpen:
+                Dispatcher.UIThread.Post(() => Motion.FadeIn(DiskConflictLayer, 110), DispatcherPriority.Loaded);
                 break;
             case nameof(MainViewModel.ConfirmOpen) when vm.ConfirmOpen:
                 Dispatcher.UIThread.Post(() => Motion.FadeIn(ConfirmLayer, 110), DispatcherPriority.Loaded);
@@ -848,13 +907,23 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
+    // cada aba tem o seu documento: trocar de aba ou limpar o script não perde o Ctrl+Z
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<ScriptTab, AvaloniaEdit.Document.TextDocument> _documents = new();
+
     private void LoadTab(ScriptTab? tab, bool syncCurrentContent = true)
     {
         // Reload requests already changed the model; stale editor text must not overwrite it.
         if (syncCurrentContent) SyncEditorContent();
         _editorContentSyncTimer.Stop();
         _syncing = true;
-        Editor.Text = tab?.Content ?? "";
+        var content = tab?.Content ?? "";
+        if (tab is null) Editor.Document = new AvaloniaEdit.Document.TextDocument();
+        else
+        {
+            if (!_documents.TryGetValue(tab, out var document)) _documents.Add(tab, document = new AvaloniaEdit.Document.TextDocument(content));
+            if (document.Text != content) document.Text = content; // mudança feita fora do editor (Clear, Reload): também entra no Ctrl+Z
+            if (!ReferenceEquals(Editor.Document, document)) { Editor.Document = document; Editor.CaretOffset = 0; }
+        }
         _loadedTab = tab;
         _syncing = false;
         ScheduleEditorAnalysis();

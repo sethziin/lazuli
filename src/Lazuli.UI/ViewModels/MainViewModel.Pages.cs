@@ -69,8 +69,8 @@ public partial class MainViewModel
         catch (Exception ex) { Log(LogLevel.Error, $"Couldn't open the folder: {ex.Message}"); }
     }
 
-    /// <summary>Roda, em ordem alfabética, os scripts ligados da pasta Autoexec em todos os clientes anexados. Um que falha não impede os outros.</summary>
-    internal async Task RunAutoExecAsync()
+    /// <summary>Roda, em ordem alfabética, os scripts ligados da pasta Autoexec nos clientes dados (null = todos os anexados). Um que falha não impede os outros.</summary>
+    internal async Task RunAutoExecAsync(IReadOnlyCollection<int>? pids = null)
     {
         if (!Settings.AutoExecEnabled) return;
         var files = AutoExecStore.List(AutoExecFolder)
@@ -84,7 +84,7 @@ public partial class MainViewModel
             if (text is null) { Log(LogLevel.Warning, $"Auto-execute: skipped {f.Name} ({err})."); continue; }
             try
             {
-                foreach (var l in await Task.Run(() => _session.RunOnAsync(text, null)))
+                foreach (var l in await Task.Run(() => _session.RunOnAsync(text, pids)))
                     if (l.Level != LogLevel.Success) Log(l.Level, $"{f.Name}: {l.Text}", l.Time);
             }
             catch (Exception ex) { Log(LogLevel.Error, $"Auto-execute: {f.Name} failed ({ex.Message})."); }

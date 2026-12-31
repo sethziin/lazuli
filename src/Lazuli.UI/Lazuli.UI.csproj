@@ -17,7 +17,7 @@
     <Copyright>Copyright (c) 2026 Lazuli contributors</Copyright>
     <NeutralLanguage>en</NeutralLanguage>
     <!-- versão do app: o script de publicação passa -p:Version=x.y.z; é ela que o atualizador compara -->
-    <Version>1.2.9</Version>
+    <Version>1.3.0</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <RootNamespace>Lazuli.UI</RootNamespace>
     <EmbeddedBackendRoot Condition="'$(EmbeddedBackendRoot)' == ''">$(MSBuildThisFileDirectory)Embedded</EmbeddedBackendRoot>
@@ -70,6 +70,12 @@
     </ItemGroup>
     <Copy SourceFiles="@(_FixtureFile)" DestinationFiles="@(_FixtureFile->'$(OutDir)test-fixtures\fixture\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
   </Target>
+
+  <!-- Debug: a pasta backends\ da saída pode ter o plugin Solara de um build anterior, mesmo sem -p:Backend.
+       Com o CET ligado o app fecharia (0xC0000409) ao dar Attach com ele (veja o canal solara, abaixo). -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Debug'">
+    <CetCompat>false</CetCompat>
+  </PropertyGroup>
 
   <!-- -p:Backend=all: build de lançamento com todos os backends (embutidos no exe por EmbedBackends). Sem referência de projeto: os plugins são compilados à parte e embutidos.
        CET desligado porque o código protegido da SolaraV3.dll é incompatível com ele (veja abaixo); vale para o app inteiro. -->

@@ -29,7 +29,7 @@ SE O WINDOWS AVISAR
   É uma configuração do Windows e o Lazuli não mexe nela. Se bloquear, é preciso desligar esse recurso do Windows para usar o programa.
 - Antivírus: os arquivos do Solara, baixados pelo Lazuli, são uma ferramenta de injeção e muitos antivírus bloqueiam ou apagam por padrão.
   Se sumirem ou der erro ao anexar, adicione a pasta do Lazuli às exclusões do antivírus.
-- O Lazuli nunca pede administrador e não instala nada fora das pastas dele (a única exceção é o Visual C++ Runtime da Microsoft, se faltar, e só com a sua permissão).
+- O Lazuli pede permissão de administrador ao abrir (o Attach precisa dela), mas não instala nada fora das pastas dele (a única exceção é o Visual C++ Runtime da Microsoft, se faltar, e só com a sua permissão).
 
 ATUALIZAÇÕES
 O app procura atualização sozinho ao abrir e pergunta se quer instalar. Tudo é conferido por assinatura digital.

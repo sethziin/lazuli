@@ -19,7 +19,7 @@ public partial class MainViewModel
     public ObservableCollection<LuauIssue> EditorIssues { get; } = [];
     public ObservableCollection<ScriptInspectionItem> ScriptInspectionFindings { get; } = [];
 
-    [ObservableProperty] private string _editorDiagnosticsSummary = "Luau structure check is ready";
+    [ObservableProperty] private string _editorDiagnosticsSummary = "Ready to check";
     [ObservableProperty] private bool _scriptInspectorOpen;
     [ObservableProperty] private bool _editorIssuesOpen;
     [ObservableProperty] private string _inspectionOrigin = "";
@@ -57,11 +57,12 @@ public partial class MainViewModel
         foreach (var function in report.Functions) EditorFunctions.Add(new(function.Name, function.Line, function.Offset));
         EditorDiagnosticsSummary = report.Issues.Count switch
         {
-            0 => "Luau structure: no obvious issues",
-            1 => "Luau structure: 1 possible issue",
-            _ => $"Luau structure: {report.Issues.Count} possible issues",
+            0 => "No issues",
+            1 => "1 possible issue",
+            _ => $"{report.Issues.Count} possible issues",
         };
         OnPropertyChanged(nameof(HasEditorIssues));
+        OnPropertyChanged(nameof(HasEditorFunctions));
     }
 
     [RelayCommand]

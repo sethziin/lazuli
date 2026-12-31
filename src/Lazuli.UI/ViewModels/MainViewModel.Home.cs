@@ -73,6 +73,8 @@ public partial class MainViewModel
     public string BackendLabel => Updates.AppInfo.BackendName;
 
     private DateTime _homeLoadedAt = DateTime.MinValue;
+    private DateTime _homeFullAt = DateTime.MinValue;
+    private List<RobloxJoin> _homeJoins = [];
 
     private void ApplyLayout()
     {
@@ -132,6 +134,15 @@ public partial class MainViewModel
             // pega alguns a mais: lugares diferentes do mesmo jogo (lobby e partida) têm o mesmo nome e são unidos depois que os nomes carregam
             var latest = joins.GroupBy(j => j.PlaceId).Select(g => g.First()).Take(12).ToList();
 
+            // nada novo desde a última leitura: só acerta o "há x min" (de 5 em 5 min refaz tudo, pelo número de jogadores)
+            if (_homeJoins.SequenceEqual(latest) && DateTime.UtcNow - _homeFullAt < TimeSpan.FromMinutes(5)
+                && LastGame is not { HasIcon: false } && RecentGames.All(g => g.HasIcon))
+            {
+                LastGame?.Update(LastGame.Join);
+                foreach (var g in RecentGames) g.Update(g.Join);
+                return;
+            }
+
             var games = new List<RecentGame>();
             foreach (var j in latest)
             {
@@ -145,7 +156,9 @@ public partial class MainViewModel
             foreach (var g in games.Skip(1)) RecentGames.Add(g);
             OnPropertyChanged(nameof(HasRecentGames));
 
-            foreach (var g in games) await LoadGameInfo(g);
+            await Task.WhenAll(games.Select(LoadGameInfo));
+            _homeJoins = latest;
+            _homeFullAt = DateTime.UtcNow;
 
             // o mesmo jogo pode ter vários lugares (lobby, partida): mostra uma vez só, o mais recente. Nome ainda não resolvido ("Place 123…") não se compara.
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

@@ -132,12 +132,14 @@ public sealed class MadiumRunSession : IRunSession
             if (_server is { Running: true }) return _server;
             _server?.Dispose();
             var s = new MadiumPipeServer();
-            s.Info += t => Emit(LogLevel.Info, t);
+            // um servidor já solto (Detach) ainda pode avisar enquanto fecha: só o atual conta
+            bool Current() => ReferenceEquals(_server, s);
+            s.Info += t => { if (Current()) Emit(LogLevel.Info, t); };
             // níveis = enum MessageType do Roblox (visto ao vivo: print = 0, warn = 2, error = 3)
-            s.Output += (_, lvl, msg) => Emit(lvl switch { 2 => LogLevel.Warning, >= 3 => LogLevel.Error, _ => LogLevel.Info }, msg);
-            s.ClientsChanged += () => _status = IsAttached ? "Madium · attached" : "Madium · waiting for Roblox";
-            s.Start();
+            s.Output += (_, lvl, msg) => { if (Current()) Emit(lvl switch { 2 => LogLevel.Warning, >= 3 => LogLevel.Error, _ => LogLevel.Info }, msg); };
+            s.ClientsChanged += () => { if (Current()) _status = IsAttached ? "Madium · attached" : "Madium · waiting for Roblox"; };
             _server = s;
+            s.Start();
             return s;
         }
     }
@@ -216,7 +218,7 @@ public sealed class MadiumRunSession : IRunSession
                     + "Close the Madium app if it's open, then press Attach again; if it still fails, restart Roblox from the patched version.");
             }
         }
-        catch (OperationCanceledException) { _status = "Madium · not attached"; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { _status = "Madium · attach cancelled"; throw; }
         catch (Exception ex) { _status = "Madium · error"; Add(LogLevel.Error, ex.Message); }
         finally { _gate.Release(); }
         return lines;
@@ -224,7 +226,7 @@ public sealed class MadiumRunSession : IRunSession
 
     public void Detach()
     {
-        lock (_serverLock) { _server?.Dispose(); _server = null; }
+        lock (_serverLock) { var old = _server; _server = null; old?.Dispose(); }
         _status = "Madium · not attached";
     }
 

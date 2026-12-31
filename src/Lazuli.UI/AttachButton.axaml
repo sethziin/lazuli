@@ -1,0 +1,24 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Lazuli.UI.ViewModels"
+             xmlns:local="using:Lazuli.UI"
+             x:Class="Lazuli.UI.AttachButton"
+             x:DataType="vm:MainViewModel">
+  <!-- Attach: o mesmo botão na barra de ações do editor e no cabeçalho das páginas (Classes="quiet" = só contorno) -->
+  <Panel>
+  <Button Classes="attach" Classes.on="{Binding IsAttached}" Command="{Binding AttachCommand}" IsEnabled="{Binding CanAttach}" IsVisible="{Binding !IsAttaching}">
+    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+      <local:Ico Data="{StaticResource IconLink}" Width="15" Height="15" IsVisible="{Binding !IsAttached}" />
+      <local:Ico Data="{StaticResource IconCheck}" Width="15" Height="15" IsVisible="{Binding IsAttached}" />
+      <TextBlock Text="{Binding AttachLabel}" VerticalAlignment="Center" Foreground="{Binding $parent[Button].Foreground}" />
+    </StackPanel>
+  </Button>
+  <!-- enquanto anexa, o mesmo lugar cancela (o rodapé mostra a etapa) -->
+  <Button Classes="attach cancel" Command="{Binding CancelAttachCommand}" IsEnabled="{Binding CanCancelAttach}" IsVisible="{Binding IsAttaching}">
+    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+      <local:Ico Data="{StaticResource IconClose}" Width="12" Height="12" />
+      <TextBlock Text="{Binding CancelAttachLabel}" VerticalAlignment="Center" Foreground="{Binding $parent[Button].Foreground}" />
+    </StackPanel>
+  </Button>
+  </Panel>
+</UserControl>

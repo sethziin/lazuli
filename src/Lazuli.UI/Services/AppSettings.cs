@@ -38,14 +38,17 @@ public partial class AppSettings : ObservableObject
     [ObservableProperty] private bool _autoUpdate = true;
     [ObservableProperty] private bool _showChangelogs = true;
 
+    /// <summary>Barra lateral do layout detalhado só com ícones.</summary>
+    [ObservableProperty] private bool _sidebarCollapsed;
+
     // ---- Aparência (veja Services\ThemeManager.cs) ----
     /// <summary>Nome de um tema pronto, ou "Custom" para usar CustomBackground/CustomAccent.</summary>
-    [ObservableProperty] private string _themeName = "Graphite";
+    [ObservableProperty] private string _themeName = "Lazuli";
     [ObservableProperty] private string _customBackground = "#131315";
-    [ObservableProperty] private string _customAccent = "#6C8CFF";
+    [ObservableProperty] private string _customAccent = "#3A76BD";
     /// <summary>Nome do arquivo da imagem de fundo (copiada para %LOCALAPPDATA%\Lazuli); null = sem imagem.</summary>
     [ObservableProperty, NotifyPropertyChangedFor(nameof(HasBackgroundImage))] private string? _backgroundImage = Services.ThemeManager.BuiltinBackground;
-    /// <summary>Opacidade das superfícies por cima da imagem (0,70–0,97): quanto maior, mais legível e mais discreta a imagem.</summary>
+    /// <summary>Força do véu por cima da imagem na Home (0,70–0,97); atrás do código ele é ainda mais forte.</summary>
     [ObservableProperty] private double _imageDim = 0.85;
     [ObservableProperty] private double _imageBlur;
     [System.Text.Json.Serialization.JsonIgnore] public bool HasBackgroundImage => !string.IsNullOrEmpty(BackgroundImage);
@@ -72,7 +75,7 @@ public partial class AppSettings : ObservableObject
     {
         EditorFontSize = o.EditorFontSize; SyntaxTheme = o.SyntaxTheme; WordWrap = o.WordWrap;
         ShowLineNumbers = o.ShowLineNumbers; HighlightCurrentLine = o.HighlightCurrentLine; TabSize = o.TabSize;
-        AlwaysOnTop = o.AlwaysOnTop; ShowOutputOnStart = o.ShowOutputOnStart; RestoreTabs = o.RestoreTabs; ShowSplash = o.ShowSplash; PerformanceMode = o.PerformanceMode; AutoPairs = o.AutoPairs; SmartBlocks = o.SmartBlocks; SimpleLayout = o.SimpleLayout;
+        AlwaysOnTop = o.AlwaysOnTop; ShowOutputOnStart = o.ShowOutputOnStart; RestoreTabs = o.RestoreTabs; ShowSplash = o.ShowSplash; PerformanceMode = o.PerformanceMode; AutoPairs = o.AutoPairs; SmartBlocks = o.SmartBlocks; SimpleLayout = o.SimpleLayout; SidebarCollapsed = o.SidebarCollapsed;
         DiagnosticsMcpEnabled = o.DiagnosticsMcpEnabled;
         AutoAttach = o.AutoAttach; AutoSelectClients = o.AutoSelectClients; MultiClient = o.MultiClient;
         AutoUpdate = o.AutoUpdate; ShowChangelogs = o.ShowChangelogs;
@@ -91,7 +94,7 @@ public partial class AppSettings : ObservableObject
         SyntaxTheme = string.IsNullOrWhiteSpace(SyntaxTheme) ? "DarkPlus" : SyntaxTheme;
         if (!Enum.TryParse<TextMateSharp.Grammars.ThemeName>(SyntaxTheme, out var syntax) || !Enum.IsDefined(syntax)) SyntaxTheme = "DarkPlus";
         PerformanceMode = PerformanceMode is "Auto" or "Normal" or "Lite" ? PerformanceMode : "Auto";
-        ThemeName ??= "Graphite"; CustomBackground ??= "#131315"; CustomAccent ??= "#6C8CFF";
+        ThemeName ??= "Lazuli"; CustomBackground ??= "#131315"; CustomAccent ??= "#3A76BD";
         if (BackgroundImage is { } image && !ThemeManager.IsBuiltin(image)
             && (image != Path.GetFileName(image) || !image.StartsWith("background-", StringComparison.OrdinalIgnoreCase)))
             BackgroundImage = null;

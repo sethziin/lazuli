@@ -27,11 +27,22 @@ public static partial class RobloxRecent
 
     private static string LogDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Roblox", "logs");
 
+    private sealed record ParsedLog(long Length, List<RobloxJoin> Joins, Dictionary<long, long> Universes);
+    private static readonly object CacheGate = new();
+    private static Dictionary<string, ParsedLog> _parsed = [];
+
     /// <summary>Entradas mais recentes primeiro (só as do Player), no máximo <paramref name="max"/> logs lidos.</summary>
     public static List<RobloxJoin> ReadJoins(int max = 25)
     {
+        lock (CacheGate) return ReadJoinsCore(max);
+    }
+
+    // Um log do mesmo tamanho não é relido (a Home confere a cada 15 s e os logs podem ter vários MB).
+    private static List<RobloxJoin> ReadJoinsCore(int max)
+    {
         var joins = new List<RobloxJoin>();
         if (!Directory.Exists(LogDir)) return joins;
+        var parsed = new Dictionary<string, ParsedLog>();
         var universes = new Dictionary<long, long>();
         var files = new DirectoryInfo(LogDir).GetFiles("*_Player_*.log")
             .Where(f => !f.Name.Contains("CrashHandler", StringComparison.OrdinalIgnoreCase))
@@ -42,6 +53,9 @@ public static partial class RobloxRecent
             {
                 // o Roblox mantém o log aberto: leitura compartilhada
                 using var fs = new FileStream(f.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                var length = fs.Length; // o tamanho listado pela pasta fica velho com o arquivo aberto; este é o real
+                if (_parsed.TryGetValue(f.FullName, out var log) && log.Length == length) { Merge(log); continue; }
+                log = new ParsedLog(length, [], []);
                 using var sr = new StreamReader(fs);
                 while (sr.ReadLine() is { } line)
                 {
@@ -51,18 +65,27 @@ public static partial class RobloxRecent
                         if (!m.Success || !long.TryParse(m.Groups["place"].Value, out var place)) continue;
                         var time = DateTime.TryParse(m.Groups["ts"].Value, CultureInfo.InvariantCulture,
                             DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var t) ? t.ToLocalTime() : f.LastWriteTime;
-                        joins.Add(new RobloxJoin(time, place, m.Groups["job"].Value, null));
+                        log.Joins.Add(new RobloxJoin(time, place, m.Groups["job"].Value, null));
                     }
                     else if (line.Contains("game_join_loadtime", StringComparison.Ordinal))
                     {
                         var m = UniverseLine().Match(line);
                         if (m.Success && long.TryParse(m.Groups["place"].Value, out var p) && long.TryParse(m.Groups["uni"].Value, out var u))
-                            universes[p] = u;
+                            log.Universes[p] = u;
                     }
                 }
+                Merge(log);
             }
             catch { /* log em uso/apagado: pula */ }
+
+            void Merge(ParsedLog log)
+            {
+                parsed[f.FullName] = log;
+                joins.AddRange(log.Joins);
+                foreach (var (place, universe) in log.Universes) universes[place] = universe;
+            }
         }
+        _parsed = parsed;
         return joins
             .Select(j => j with { UniverseId = universes.TryGetValue(j.PlaceId, out var u) ? u : null })
             .OrderByDescending(j => j.Time).ToList();

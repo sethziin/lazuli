@@ -171,7 +171,7 @@ await Test("manifest limit applies without Content-Length", async () => {
         Content = new StreamContent(new UnknownLengthStream(new byte[64 * 1024 + 1]))
     })), Work());
     try { await svc.CheckAsync(default); throw new Exception("Oversized manifest accepted"); }
-    catch (UpdateException ex) { Require(ex.Message.Contains("grande"), "Size wasn't rejected before parsing"); }
+    catch (UpdateException ex) { Require(ex.Message.Contains("too large"), "Size wasn't rejected before parsing"); }
 });
 await Test("multipart retry discards partially received bytes and preserves query", async () => {
     var data = Encoding.UTF8.GetBytes("abcdef"); var calls = 0; var paths = new List<string>();
@@ -411,6 +411,21 @@ await Test("Quorum targets only selected clients and propagates false results", 
 await Test("Quorum never falls back to all clients when PID execution isn't available", QuorumTests.MissingOverloadAsync);
 await Test("Quorum exits immediately without clients and detaches without killing", QuorumTests.NoClientsAndDetachAsync);
 await Test("Quorum cancellation prevents overlapping pending submissions", QuorumTests.PendingCancellationAsync);
+var directoryBeforeSolara = Environment.CurrentDirectory; // the session switches it to its work folder, like the official launcher
+await Test("Solara refuses a wrong Roblox version before loading the DLL", () => SolaraTests.MismatchBeforeLoadAsync(Work()));
+await Test("Solara start times out and the next attach resumes it", () => SolaraTests.StartTimeoutAsync(Work()));
+await Test("Solara attach can be cancelled at any stage and retried", () => SolaraTests.CancelAsync(Work()));
+await Test("Solara detach blocks execution and reattach keeps the loaded DLL's version", () => SolaraTests.DetachAsync(Work()));
+Environment.CurrentDirectory = directoryBeforeSolara;
+await Test("Cancelling attach in the app isn't reported as an error", SolaraTests.AppCancelAsync);
+await Test("Auto attach doesn't undo a manual detach", () => BugFixTests.DetachStaysAsync(Work()));
+await Test("Cancelling a backend that swallows it isn't a failure", BugFixTests.SwallowedCancelAsync);
+await Test("Auto-execute runs on a window attached later", () => BugFixTests.AutoExecNewWindowAsync(Work()));
+await Test("Saving asks before overwriting an external change", () => BugFixTests.DiskConflictAsync(Work()));
+await Test("Scripts keep accents in UTF-8, UTF-16 and ANSI", () => BugFixTests.EncodingAsync(Work()));
+await Test("Restore defaults confirms and keeps the user's image", BugFixTests.ResetAsync);
+await Test("A Roblox version in use is never partly deleted", () => BugFixTests.DeleteInUseAsync(Work()));
+await Test("Roblox downloads fail fast and don't stall forever", BugFixTests.DownloadFailuresAsync);
 await Test("GIF animation streams composited frames and loops without retaining earlier canvases", () => {
     var file = Path.Combine(Work(), "two-frames.gif");
     File.WriteAllBytes(file, Convert.FromHexString(

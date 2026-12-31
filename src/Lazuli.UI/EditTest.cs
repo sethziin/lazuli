@@ -117,6 +117,22 @@ public static class EditTest
         Check("Clear reload survives pending editor synchronization", vm.SelectedTab!.Content == "" && ed.Text == "");
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
+            var first = vm.SelectedTab!;
+            Set(ed, "|");
+            Type(ed, "keep");
+            vm.ClearEditorCommand.Execute(null);
+            ed.Undo();
+            Check("Clear: Ctrl+Z traz o script de volta", ed.Text == "keep", ed.Text);
+            vm.NewTabCommand.Execute(null);
+            var second = vm.SelectedTab!;
+            Check("abas: a nova começa vazia", ed.Text == "" && second != first, ed.Text);
+            Type(ed, "x");
+            vm.SelectedTab = first;
+            Check("abas: voltar mostra o texto da aba", ed.Text == "keep" && second.Content == "x", ed.Text);
+            ed.Undo();
+            Check("abas: Ctrl+Z continua valendo depois de trocar", ed.Text != "keep" && second.Content == "x", ed.Text);
+            vm.CloseTabCommand.Execute(second);
+            vm.ConfirmDiscardCommand.Execute(null);
 
             // opções
             vm.Settings.AutoPairs = false;
@@ -135,6 +151,33 @@ public static class EditTest
             Set(ed, "|");
             Type(ed, "-- não é isso, né? ok");
             Check("editor: texto comum e acentos saem iguais", ed.Text == "-- não é isso, né? ok", ed.Text);
+        });
+
+        // Output: linha de 1 px, mas com área para agarrar; e com muitas linhas só as visíveis viram controles
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            vm.HomeOpen = false; vm.ConsoleOpen = true;
+            for (var i = 0; i < 1000; i++) vm.Log(Lazuli.Contracts.LogLevel.Info, $"linha {i}");
+        });
+        await Task.Delay(500);
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            var grid = window.FindControl<Avalonia.Controls.Grid>("WorkGrid")!;
+            var row = grid.RowDefinitions[2];
+            var edge = grid.Bounds.Height - row.ActualHeight - 0.5;
+            bool Grabs(double y) => (grid.InputHitTest(new Avalonia.Point(grid.Bounds.Width / 2, y)) as Avalonia.Visual) is { } hit
+                && Avalonia.VisualTree.VisualExtensions.FindAncestorOfType<Avalonia.Controls.GridSplitter>(hit, includeSelf: true) is not null;
+            Check("Output: divisor de 1 px pode ser agarrado 3 px acima e abaixo", grid.RowDefinitions[1].ActualHeight == 1 && Grabs(edge - 3) && Grabs(edge + 3) && !Grabs(edge - 8));
+            var splitter = grid.Children.OfType<Avalonia.Controls.GridSplitter>().Single();
+            var before = row.ActualHeight;
+            splitter.RaiseEvent(new Avalonia.Input.KeyEventArgs { RoutedEvent = Avalonia.Input.InputElement.KeyDownEvent, Key = Avalonia.Input.Key.Up });
+            window.UpdateLayout();
+            Check("Output: mover o divisor muda a altura do painel", row.ActualHeight > before, $"{before} -> {row.ActualHeight}");
+            var list = window.FindControl<Avalonia.Controls.ItemsControl>("ConsoleList")!;
+            var scroll = window.FindControl<Avalonia.Controls.ScrollViewer>("ConsoleScroll")!;
+            var made = list.GetRealizedContainers().Count();
+            Check("Output: 1000 linhas criam só as visíveis e a última está à mostra", made is > 0 and < 100 && list.ContainerFromIndex(vm.Console.Count - 1) is not null,
+                $"{made} controles, y={scroll.Offset.Y}/{scroll.Extent.Height - scroll.Viewport.Height}");
         });
         Environment.ExitCode = _fail == 0 ? 0 : 1;
         Console.WriteLine($"\nRESULTADO (editor real): {_pass} ok, {_fail} falha(s)");

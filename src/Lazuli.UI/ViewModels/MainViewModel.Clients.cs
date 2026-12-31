@@ -85,12 +85,14 @@ public partial class MainViewModel
             }
             catch { return; }
 
+            var changed = false;
             var alive = list.Select(c => c.Pid).ToHashSet();
             for (var i = Clients.Count - 1; i >= 0; i--)
                 if (!alive.Contains(Clients[i].Pid))
                 {
                     Clients[i].PropertyChanged -= OnClientChanged;
                     Clients.RemoveAt(i);
+                    changed = true;
                 }
             var byPid = Clients.ToDictionary(c => c.Pid);
             foreach (var info in list.DistinctBy(c => c.Pid))
@@ -101,13 +103,14 @@ public partial class MainViewModel
                     c = new RobloxClient(info.Pid);
                     c.PropertyChanged += OnClientChanged;
                     Clients.Add(c);
+                    changed = true;
                 }
                 var wasAttached = c.IsAttached;
                 c.Update(info);
                 if (Settings.AutoSelectClients && info.Attached && !wasAttached && Backend.Has(BackendCapabilities.PerClientRun))
                     c.IsSelected = true;
             }
-            NotifyClientsChanged();
+            if (changed) NotifyClientsChanged(); // roda a cada 2 s: sem mudança, a tela não é avisada
         }
         finally { System.Threading.Volatile.Write(ref _refreshing, 0); }
     }

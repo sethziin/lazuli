@@ -47,7 +47,7 @@ public sealed class UpdateService : IDisposable
             cts.CancelAfter(TimeSpan.FromSeconds(8));
             using var resp = await GetAllowedAsync(uri, cts.Token);
             if (!resp.IsSuccessStatusCode) throw new UpdateException($"Update server returned {(int)resp.StatusCode}.");
-            if (resp.Content.Headers.ContentLength is > 64 * 1024) throw new UpdateException("Manifesto grande demais.");
+            if (resp.Content.Headers.ContentLength is > 64 * 1024) throw new UpdateException("The update manifest is too large.");
             await using var stream = await resp.Content.ReadAsStreamAsync(cts.Token);
             var buffer = new byte[64 * 1024 + 1];
             var count = 0;
@@ -57,7 +57,7 @@ public sealed class UpdateService : IDisposable
                 if (read == 0) break;
                 count += read;
             }
-            if (count > 64 * 1024) throw new UpdateException("Manifesto grande demais.");
+            if (count > 64 * 1024) throw new UpdateException("The update manifest is too large.");
             json = Encoding.UTF8.GetString(buffer, 0, count).TrimStart('\uFEFF');
         }
         catch (UpdateException) { throw; }
@@ -70,7 +70,7 @@ public sealed class UpdateService : IDisposable
     /// <summary>Confere assinatura, canal e versão. Devolve null se não há nada novo para este canal.</summary>
     public static UpdateInfo? Parse(string manifestJson, Uri manifestUri)
     {
-        if (Encoding.UTF8.GetByteCount(manifestJson) > 64 * 1024) throw new UpdateException("Manifesto grande demais.");
+        if (Encoding.UTF8.GetByteCount(manifestJson) > 64 * 1024) throw new UpdateException("The update manifest is too large.");
         try
         {
             using var env = JsonDocument.Parse(manifestJson);

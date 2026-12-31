@@ -126,6 +126,7 @@ public static partial class RobloxDeployer
     {
         if (!IsValidVersion(version)) throw new ArgumentException("Invalid Roblox version.", nameof(version));
         version = version.ToLowerInvariant();
+        if (IsRunningFrom(version)) throw new IOException("Close the Roblox opened by Lazuli and try again.");
         progress?.Report(("Reading package list…", 0));
         var (host, text) = await FetchManifestAsync(version, ct);
         var packages = ParseManifest(text);
@@ -149,7 +150,7 @@ public static partial class RobloxDeployer
         var extractLock = new object();
         try
         {
-            var tasks = zips.Select(async pkg =>
+            await RunAllAsync(zips, async (pkg, ct) =>
             {
                 await gate.WaitAsync(ct);
                 try
@@ -160,7 +161,8 @@ public static partial class RobloxDeployer
                     {
                         resp.EnsureSuccessStatusCode();
                         await using var fs = File.Create(tmp);
-                        await resp.Content.CopyToAsync(fs, ct);
+                        await using var body = await resp.Content.ReadAsStreamAsync(ct);
+                        await CopyAsync(body, fs, StallTimeout, ct);
                     }
                     string md5;
                     await using (var fs = File.OpenRead(tmp)) md5 = Convert.ToHexStringLower(await MD5.HashDataAsync(fs, ct));
@@ -186,14 +188,13 @@ public static partial class RobloxDeployer
                     progress?.Report(($"Downloading… {now / 1048576.0:0} of {total / 1048576.0:0} MB", (double)now / total));
                 }
                 finally { gate.Release(); }
-            }).ToList();
-            await Task.WhenAll(tasks);
+            }, ct);
 
             await File.WriteAllTextAsync(Path.Combine(work, "AppSettings.xml"), AppSettingsXml, ct);
             if (!File.Exists(Path.Combine(work, PlayerExe))) throw new InvalidDataException($"{PlayerExe} missing from the download.");
 
             progress?.Report(("Finishing…", 1));
-            if (Directory.Exists(target)) Directory.Delete(target, true);
+            if (!DeleteInstall(target)) throw new IOException("The previous copy is in use. Close Roblox and try again.");
             Directory.Move(work, target);
         }
         catch
@@ -205,6 +206,61 @@ public static partial class RobloxDeployer
         RemoveOthers(version);
     }
 
+    private static readonly TimeSpan StallTimeout = TimeSpan.FromSeconds(45);
+
+    /// <summary>Roda tudo em paralelo; a primeira falha cancela o resto, em vez de só aparecer quando os outros downloads terminam.</summary>
+    internal static async Task RunAllAsync<T>(IEnumerable<T> items, Func<T, CancellationToken, Task> run, CancellationToken ct)
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        // havendo falha e cancelamentos juntos, o WhenAll relança a falha
+        await Task.WhenAll(items.Select(async item =>
+        {
+            try { await run(item, stop.Token); }
+            catch { stop.Cancel(); throw; }
+        }).ToList());
+    }
+
+    /// <summary>Copia com limite de tempo sem receber nada (o Timeout do HttpClient não cobre o corpo da resposta).</summary>
+    internal static async Task CopyAsync(Stream from, Stream to, TimeSpan stall, CancellationToken ct)
+    {
+        using var idle = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var buffer = new byte[81920];
+        try
+        {
+            while (true)
+            {
+                idle.CancelAfter(stall);
+                var n = await from.ReadAsync(buffer, idle.Token);
+                if (n == 0) return;
+                await to.WriteAsync(buffer.AsMemory(0, n), ct);
+            }
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new IOException("The download stopped responding. Check your connection and try again."); }
+    }
+
+    private static bool IsRunningFrom(string version)
+    {
+        var path = PlayerPath(version);
+        foreach (var p in Process.GetProcessesByName(ProcessName))
+            using (p)
+                try { if (string.Equals(p.MainModule?.FileName, path, StringComparison.OrdinalIgnoreCase)) return true; } catch { /* fechou ou sem acesso */ }
+        return false;
+    }
+
+    /// <summary>
+    /// Apaga uma versão baixada. Tira a pasta do lugar antes: com o Roblox aberto a troca de nome falha inteira, enquanto apagar direto
+    /// removeria quase tudo e deixaria o .exe em uso, e a versão pareceria instalada.
+    /// </summary>
+    internal static bool DeleteInstall(string dir)
+    {
+        if (!Directory.Exists(dir)) return true;
+        var old = dir + "." + Guid.NewGuid().ToString("N")[..8] + ".old";
+        try { Directory.Move(dir, old); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+        try { Directory.Delete(old, true); } catch { /* o resto sai na próxima limpeza */ }
+        return true;
+    }
+
     /// <summary>Apaga as versões baixadas pelo Lazuli que não são esta (só dentro da pasta do Lazuli; nunca o Roblox instalado).</summary>
     public static void RemoveOthers(string keep)
     {
@@ -214,7 +270,8 @@ public static partial class RobloxDeployer
             {
                 var name = Path.GetFileName(d);
                 if (name.Equals(keep, StringComparison.OrdinalIgnoreCase)) continue;
-                if (IsValidVersion(name) || name.EndsWith(".part", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".download", StringComparison.OrdinalIgnoreCase))
+                if (IsValidVersion(name)) { DeleteInstall(d); continue; } // em uso: fica inteira para a próxima
+                if (name.EndsWith(".old", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".part", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".download", StringComparison.OrdinalIgnoreCase))
                     try { Directory.Delete(d, true); } catch { /* em uso: fica para a próxima */ }
             }
         }

@@ -3,16 +3,17 @@
 
   <Styles.Resources>
     <!--
-      Sistema visual: plano, neutro, sem cor de destaque. Hierarquia por contraste.
-      Dois tons (Chrome = moldura/painéis, Editor = código), linhas finas, cantos de 4 px.
-      Verde só para "conectado".
+      Sistema visual: superfícies sólidas em três tons (Chrome = moldura, Panel = painéis, Editor = área de trabalho),
+      com Lift para cartões por cima delas. As cores daqui são só o ponto de partida: quem define é o ThemeManager.
+      Uma cor de destaque por tema, só na ação principal e no que está selecionado. Verde só para "conectado".
+      Tamanhos de texto: 12 (apoio), 13 (corpo), 16 (diálogos e destaques), 20 (títulos). Cantos: 4 (controles), 8 (cartões).
     -->
     <SolidColorBrush x:Key="Chrome" Color="#131315" />
     <SolidColorBrush x:Key="Panel" Color="#131315" />
     <SolidColorBrush x:Key="Editor" Color="#0E0E10" />
     <!-- Versões sempre opacas de Chrome/Editor: janelas secundárias (Configurações, Atualização, diálogos) não mostram a imagem de fundo -->
     <SolidColorBrush x:Key="ChromeSolid" Color="#131315" />
-    <!-- Faixa por cima de outra superfície (barra de ações, Output, cartões): igual ao Panel normalmente; com imagem de fundo vira um véu claro e quase transparente, para as camadas não se acumularem e esconderem a imagem -->
+    <!-- Cartões e grupos por cima de Panel ou Editor -->
     <SolidColorBrush x:Key="Lift" Color="#131315" />
     <SolidColorBrush x:Key="EditorSolid" Color="#0E0E10" />
     <SolidColorBrush x:Key="Hover" Color="#1C1C1F" />
@@ -23,18 +24,20 @@
     <SolidColorBrush x:Key="LineStrong" Color="#303035" />
     <SolidColorBrush x:Key="Text" Color="#E4E4E7" />
     <SolidColorBrush x:Key="Muted" Color="#8E8E97" />
-    <SolidColorBrush x:Key="Faint" Color="#5A5A62" />
+    <!-- Um pouco mais clara que antes (#5A5A62) para melhorar o contraste em textos pequenos (tags, horários) -->
+    <SolidColorBrush x:Key="Faint" Color="#6B6B74" />
 
     <!-- "Acento" neutro: o destaque é o próprio texto claro -->
     <SolidColorBrush x:Key="Accent" Color="#E4E4E7" />
     <SolidColorBrush x:Key="AccentHover" Color="#FFFFFF" />
     <SolidColorBrush x:Key="AccentPress" Color="#C9C9CE" />
     <SolidColorBrush x:Key="AccentLine" Color="#55555D" />
+    <SolidColorBrush x:Key="LineNumber" Color="#5C5C64" />
     <SolidColorBrush x:Key="OnAccent" Color="#0E0E10" />
 
     <SolidColorBrush x:Key="Ok" Color="#7FD69B" />
-    <SolidColorBrush x:Key="OkSoft" Color="#111A14" />
-    <SolidColorBrush x:Key="OkLine" Color="#2A5A3A" />
+    <SolidColorBrush x:Key="OkSoft" Color="#1F7FD69B" />
+    <SolidColorBrush x:Key="OkLine" Color="#4D7FD69B" />
     <SolidColorBrush x:Key="Danger" Color="#C42B1C" />
 
     <!-- Fontes embutidas no exe: idênticas em qualquer PC. Fallback nativo por segurança. -->
@@ -42,6 +45,7 @@
     <FontFamily x:Key="Mono">avares://Lazuli/Assets/Fonts#JetBrains Mono, Consolas</FontFamily>
 
     <!-- Ícones 24x24 em traço -->
+    <StreamGeometry x:Key="IconSidebar">M4 5h16v14H4zM9 5v14</StreamGeometry>
     <StreamGeometry x:Key="IconGrid">M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z</StreamGeometry>
     <StreamGeometry x:Key="IconBolt">M13 2 4 14h7l-1 8 9-12h-7z</StreamGeometry>
     <StreamGeometry x:Key="IconFiles">M15 2H8a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V6zM15 2v4h4M3 7v13a2 2 0 0 0 2 2h10</StreamGeometry>
@@ -76,7 +80,7 @@
       <Setter Property="Template">
         <ControlTemplate>
           <StackPanel Orientation="Horizontal" Spacing="10" Background="{TemplateBinding Background}">
-            <Border Name="box" Width="16" Height="16" CornerRadius="3" BorderThickness="1"
+            <Border Name="box" Width="16" Height="16" CornerRadius="4" BorderThickness="1"
                     Background="{StaticResource EditorSolid}" BorderBrush="#3A3A40" VerticalAlignment="Center">
               <!-- Viewbox>Canvas 24x24: o traço fica centrado na caixa, sem depender do formato do check -->
               <Viewbox Name="mark" Width="10" Height="10" HorizontalAlignment="Center" VerticalAlignment="Center" Opacity="0">
@@ -105,6 +109,33 @@
       </Style>
     </ControlTheme>
 
+    <!-- Interruptor (liga/desliga) no lugar da caixa de seleção -->
+    <ControlTheme x:Key="ToggleTheme" TargetType="CheckBox">
+      <Setter Property="HorizontalAlignment" Value="Right" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border x:Name="Track" Width="38" Height="22" CornerRadius="11"
+                  Background="{StaticResource Editor}" BorderBrush="{StaticResource LineStrong}" BorderThickness="1">
+            <Ellipse x:Name="Knob" Width="14" Height="14" Fill="{StaticResource Faint}"
+                     HorizontalAlignment="Left" VerticalAlignment="Center" Margin="3,0,0,0" />
+          </Border>
+        </ControlTemplate>
+      </Setter>
+      <Style Selector="^:pointerover /template/ Border#Track">
+        <Setter Property="BorderBrush" Value="#55555D" />
+      </Style>
+      <Style Selector="^:checked /template/ Border#Track">
+        <Setter Property="Background" Value="{StaticResource Accent}" />
+        <Setter Property="BorderBrush" Value="{StaticResource Accent}" />
+      </Style>
+      <Style Selector="^:checked /template/ Ellipse#Knob">
+        <Setter Property="Fill" Value="{StaticResource OnAccent}" />
+        <Setter Property="HorizontalAlignment" Value="Right" />
+        <Setter Property="Margin" Value="0,0,3,0" />
+      </Style>
+    </ControlTheme>
+
     <!-- Dropdown -->
     <ControlTheme x:Key="ComboItem" TargetType="ComboBoxItem">
       <Setter Property="Foreground" Value="{StaticResource Text}" />
@@ -113,7 +144,7 @@
       <Setter Property="Height" Value="28" />
       <Setter Property="Template">
         <ControlTemplate>
-          <Border Background="{TemplateBinding Background}" CornerRadius="3" Padding="{TemplateBinding Padding}">
+          <Border Background="{TemplateBinding Background}" CornerRadius="4" Padding="{TemplateBinding Padding}">
             <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
                               VerticalAlignment="Center" />
           </Border>
@@ -193,9 +224,8 @@
   </Style>
   <Style Selector="TextBlock.section">
     <Setter Property="Foreground" Value="{StaticResource Muted}" />
-    <Setter Property="FontSize" Value="10.5" />
+    <Setter Property="FontSize" Value="12" />
     <Setter Property="FontWeight" Value="SemiBold" />
-    <Setter Property="LetterSpacing" Value="0.8" />
   </Style>
 
   <!--
@@ -325,50 +355,76 @@
   <Style Selector="Button.ghost:pressed /template/ ContentPresenter">
     <Setter Property="Background" Value="{StaticResource Active}" />
   </Style>
-  <!-- Os cartões de tema desenham o próprio estado; o hover do botão não deve cobrir o cartão. -->
-  <Style Selector="Button.ghost.theme-card:pointerover /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource Clear}" />
-  </Style>
-  <Style Selector="Button.ghost.theme-card:pressed /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource Clear}" />
-  </Style>
   <Style Selector="Button.ghost.on">
     <Setter Property="Foreground" Value="{StaticResource Text}" />
   </Style>
 
-  <!-- Barra lateral: botão com ícone e nome; o ativo ganha fundo e a marca à esquerda -->
+  <!-- Liga/desliga de painel na barra do topo: aberto = fundo preenchido -->
+  <Style Selector="Button.ghost.panel">
+    <Setter Property="Width" Value="32" />
+    <Setter Property="Height" Value="28" />
+  </Style>
+  <Style Selector="Button.ghost.panel.on">
+    <Setter Property="Background" Value="{StaticResource Active}" />
+  </Style>
+
+  <!-- Barra de ações estreita: os botões de arquivo ficam só com o ícone (a dica mostra o nome) -->
+  <Style Selector="Border.actionbar.compact TextBlock.optional">
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
+  <Style Selector="Grid.statusbar TextBlock">
+    <Setter Property="FontSize" Value="12" />
+  </Style>
+
+  <!-- Barra lateral: ícone e nome na mesma linha; recolhida, só ícones -->
+  <Style Selector="DockPanel.rail">
+    <Setter Property="Width" Value="156" />
+    <Setter Property="Margin" Value="0,8" />
+  </Style>
+  <Style Selector="DockPanel.rail.collapsed">
+    <Setter Property="Width" Value="52" />
+  </Style>
   <Style Selector="Button.rail">
     <Setter Property="Background" Value="{StaticResource Clear}" />
-    <Setter Property="Foreground" Value="{StaticResource Faint}" />
+    <Setter Property="Foreground" Value="{StaticResource Muted}" />
     <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="CornerRadius" Value="6" />
-    <Setter Property="Padding" Value="0" />
-    <Setter Property="Width" Value="34" />
+    <Setter Property="CornerRadius" Value="4" />
+    <Setter Property="Padding" Value="10,0" />
+    <Setter Property="Margin" Value="8,0" />
     <Setter Property="Height" Value="34" />
-    <Setter Property="HorizontalAlignment" Value="Center" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
     <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-    <Setter Property="VerticalContentAlignment" Value="Stretch" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Button.rail TextBlock.label">
+    <Setter Property="Margin" Value="12,0,0,0" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Button.rail Ellipse.mark">
+    <Setter Property="Width" Value="6" />
+    <Setter Property="Height" Value="6" />
+    <Setter Property="Fill" Value="{StaticResource Accent}" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
+  <Style Selector="Button.rail.on Ellipse.mark">
+    <Setter Property="IsVisible" Value="True" />
   </Style>
   <Style Selector="Button.rail:pointerover /template/ ContentPresenter">
     <Setter Property="Background" Value="{StaticResource Hover}" />
+  </Style>
+  <Style Selector="Button.rail:pointerover, Button.rail.on">
     <Setter Property="Foreground" Value="{StaticResource Text}" />
   </Style>
-  <Style Selector="Button.rail.on">
+  <!-- página atual = fundo; painel aberto = ponto -->
+  <Style Selector="Button.rail.on:not(.toggle)">
     <Setter Property="Background" Value="{StaticResource Hover}" />
-    <Setter Property="Foreground" Value="{StaticResource Text}" />
   </Style>
-  <Style Selector="Border.railmark">
-    <Setter Property="Width" Value="2" />
-    <Setter Property="Height" Value="18" />
-    <Setter Property="Margin" Value="-7,0,0,0" />
-    <Setter Property="CornerRadius" Value="1" />
-    <Setter Property="HorizontalAlignment" Value="Left" />
-    <Setter Property="VerticalAlignment" Value="Center" />
-    <Setter Property="Background" Value="{StaticResource Text}" />
-    <Setter Property="Opacity" Value="0" />
+  <Style Selector="DockPanel.collapsed Button.rail TextBlock.label, DockPanel.collapsed Button.rail.on Ellipse.mark">
+    <Setter Property="IsVisible" Value="False" />
   </Style>
-  <Style Selector="Button.rail.on Border.railmark">
-    <Setter Property="Opacity" Value="1" />
+  <Style Selector="DockPanel.collapsed Button.rail.on">
+    <Setter Property="Background" Value="{StaticResource Hover}" />
   </Style>
   <!-- Botões da janela -->
   <Style Selector="Button.caption">
@@ -414,16 +470,20 @@
   <Style Selector="Button.primary:pressed /template/ ContentPresenter">
     <Setter Property="Background" Value="{StaticResource AccentPress}" />
   </Style>
+  <!-- os textos dentro do botão seguem o Foreground do próprio botão, não o do ContentPresenter -->
+  <Style Selector="Button.primary:disabled">
+    <Setter Property="Foreground" Value="{StaticResource Faint}" />
+  </Style>
   <Style Selector="Button.primary:disabled /template/ ContentPresenter">
     <Setter Property="Background" Value="{StaticResource Active}" />
     <Setter Property="Foreground" Value="{StaticResource Faint}" />
   </Style>
 
-  <!-- Botão Attach: contorno neutro quando desconectado, verde discreto quando conectado -->
+  <!-- Attach: enquanto falta conectar, é ele a ação principal (o Executar está desabilitado); conectado, vira um verde discreto -->
   <Style Selector="Button.attach">
-    <Setter Property="Background" Value="{StaticResource Clear}" />
-    <Setter Property="Foreground" Value="{StaticResource Text}" />
-    <!-- sem contorno parado: a borda (mesma espessura, transparente) só aparece no hover, sem mexer no tamanho -->
+    <Setter Property="Background" Value="{StaticResource Accent}" />
+    <Setter Property="Foreground" Value="{StaticResource OnAccent}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
     <Setter Property="BorderBrush" Value="{StaticResource Clear}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="4" />
@@ -431,35 +491,48 @@
     <Setter Property="Height" Value="28" />
     <Setter Property="VerticalContentAlignment" Value="Center" />
     <Setter Property="HorizontalContentAlignment" Value="Center" />
-    <Setter Property="Cursor" Value="Hand" />
   </Style>
   <Style Selector="Button.attach:pointerover /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource Hover}" />
-    <Setter Property="BorderBrush" Value="{StaticResource LineStrong}" />
+    <Setter Property="Background" Value="{StaticResource AccentHover}" />
   </Style>
   <Style Selector="Button.attach:pressed /template/ ContentPresenter">
-    <Setter Property="Background" Value="{StaticResource Active}" />
+    <Setter Property="Background" Value="{StaticResource AccentPress}" />
   </Style>
-  <Style Selector="Button.attach.on">
-    <Setter Property="Background" Value="{StaticResource OkSoft}" />
-    <Setter Property="Foreground" Value="{StaticResource Ok}" />
+  <!-- nas páginas (Home, Hub, Auto-run) ele não disputa com a ação principal da tela -->
+  <Style Selector=":is(UserControl).quiet Button.attach, Button.attach.cancel">
+    <Setter Property="Background" Value="{StaticResource Clear}" />
+    <Setter Property="Foreground" Value="{StaticResource Text}" />
+    <Setter Property="BorderBrush" Value="{StaticResource LineStrong}" />
   </Style>
-  <Style Selector="Button.attach.on:pointerover /template/ ContentPresenter">
-    <Setter Property="Background" Value="#16231B" />
-    <Setter Property="BorderBrush" Value="#357048" />
+  <Style Selector=":is(UserControl).quiet Button.attach:pointerover /template/ ContentPresenter, Button.attach.cancel:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource Hover}" />
   </Style>
-  <Style Selector="Button.attach.on:pressed /template/ ContentPresenter">
-    <Setter Property="Background" Value="#0E1711" />
+  <Style Selector="Button.attach:disabled">
+    <Setter Property="Foreground" Value="{StaticResource Faint}" />
   </Style>
   <Style Selector="Button.attach:disabled /template/ ContentPresenter">
-    <Setter Property="Opacity" Value="0.6" />
+    <Setter Property="Background" Value="{StaticResource Active}" />
+    <Setter Property="Foreground" Value="{StaticResource Faint}" />
+  </Style>
+  <Style Selector="Button.attach.on">
+    <Setter Property="Background" Value="{StaticResource Clear}" />
+    <Setter Property="Foreground" Value="{StaticResource Ok}" />
+    <Setter Property="BorderBrush" Value="{StaticResource Clear}" />
+  </Style>
+  <Style Selector="Button.attach.on:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{StaticResource OkSoft}" />
+    <Setter Property="BorderBrush" Value="{StaticResource OkLine}" />
   </Style>
 
   <!-- Encerrar Roblox: mesmo formato do Attach, tom vermelho só ao passar o mouse; "armed" = esperando confirmação -->
   <Style Selector="Button.attach.kill">
+    <Setter Property="Background" Value="{StaticResource Clear}" />
+    <Setter Property="Foreground" Value="{StaticResource Muted}" />
+    <Setter Property="FontWeight" Value="Normal" />
     <Setter Property="Padding" Value="11,0,13,0" />
   </Style>
   <Style Selector="Button.attach.kill:pointerover /template/ ContentPresenter">
+    <Setter Property="Foreground" Value="#F0928A" />
     <Setter Property="Background" Value="#1C1213" />
     <Setter Property="BorderBrush" Value="#6E3531" />
   </Style>
@@ -477,21 +550,19 @@
     <Setter Property="Foreground" Value="#F0928A" />
   </Style>
 
-  <!-- Cartão de cliente (gerenciador de Roblox) -->
+  <!-- Linha de cliente (gerenciador de Roblox) -->
   <Style Selector="Border.client">
-    <Setter Property="Background" Value="{StaticResource EditorSolid}" />
-    <Setter Property="BorderBrush" Value="{StaticResource Line}" />
-    <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="CornerRadius" Value="6" />
-    <Setter Property="Padding" Value="10,9,8,9" />
+    <Setter Property="Background" Value="{StaticResource Clear}" />
+    <Setter Property="CornerRadius" Value="4" />
+    <Setter Property="Padding" Value="8,8,6,8" />
   </Style>
   <Style Selector="Border.client:pointerover">
-    <Setter Property="BorderBrush" Value="{StaticResource LineStrong}" />
+    <Setter Property="Background" Value="{StaticResource Hover}" />
   </Style>
   <Style Selector="Window.fx Border.client">
     <Setter Property="Transitions">
       <Transitions>
-        <BrushTransition Property="BorderBrush" Duration="0:0:0.09" Easing="CubicEaseOut" />
+        <BrushTransition Property="Background" Duration="0:0:0.09" Easing="CubicEaseOut" />
       </Transitions>
     </Setter>
   </Style>
@@ -618,7 +689,7 @@
 
   <!-- Formulário de configurações -->
   <Style Selector="TextBlock.pagetitle">
-    <Setter Property="FontSize" Value="15" />
+    <Setter Property="FontSize" Value="16" />
     <Setter Property="FontWeight" Value="SemiBold" />
   </Style>
   <Style Selector="TextBlock.label">
@@ -630,6 +701,9 @@
   </Style>
   <Style Selector="CheckBox">
     <Setter Property="Theme" Value="{StaticResource Check}" />
+  </Style>
+  <Style Selector="CheckBox.toggle">
+    <Setter Property="Theme" Value="{StaticResource ToggleTheme}" />
   </Style>
   <Style Selector="ComboBox">
     <Setter Property="Theme" Value="{StaticResource Combo}" />
@@ -686,15 +760,13 @@
   <!-- Chips do Output (Info / Avisos / Erros) -->
   <Style Selector="Button.chip">
     <Setter Property="Background" Value="{StaticResource Clear}" />
-    <Setter Property="Foreground" Value="{StaticResource Faint}" />
-    <Setter Property="BorderBrush" Value="{StaticResource Line}" />
-    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Foreground" Value="{StaticResource Muted}" />
+    <Setter Property="BorderThickness" Value="0" />
     <Setter Property="CornerRadius" Value="4" />
     <Setter Property="Padding" Value="9,0" />
     <Setter Property="Height" Value="22" />
-    <Setter Property="FontSize" Value="11.5" />
+    <Setter Property="FontSize" Value="12" />
     <Setter Property="VerticalContentAlignment" Value="Center" />
-    <Setter Property="Cursor" Value="Hand" />
   </Style>
   <Style Selector="Button.chip:pointerover /template/ ContentPresenter">
     <Setter Property="Background" Value="{StaticResource Hover}" />
@@ -702,7 +774,6 @@
   <Style Selector="Button.chip.on">
     <Setter Property="Foreground" Value="{StaticResource Text}" />
     <Setter Property="Background" Value="{StaticResource Hover}" />
-    <Setter Property="BorderBrush" Value="{StaticResource LineStrong}" />
   </Style>
 
   <!-- Selos sobre as miniaturas do Script Hub (fundo escuro fixo: legível em qualquer imagem e em qualquer tema) -->
@@ -712,7 +783,7 @@
     <Setter Property="Padding" Value="6,2" />
   </Style>
   <Style Selector="TextBlock.badgetext">
-    <Setter Property="FontSize" Value="10.5" />
+    <Setter Property="FontSize" Value="12" />
     <Setter Property="FontWeight" Value="SemiBold" />
     <Setter Property="Foreground" Value="#E4E4E7" />
   </Style>
@@ -725,7 +796,7 @@
     <Setter Property="Foreground" Value="{StaticResource Text}" />
     <Setter Property="BorderBrush" Value="{StaticResource AccentLine}" />
     <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="CornerRadius" Value="3" />
+    <Setter Property="CornerRadius" Value="4" />
     <Setter Property="Padding" Value="6,0" />
     <Setter Property="MinHeight" Value="24" />
     <Setter Property="Height" Value="24" />
@@ -748,7 +819,7 @@
     <Setter Property="Background" Value="{StaticResource ChromeSolid}" />
     <Setter Property="BorderBrush" Value="{StaticResource LineStrong}" />
     <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="CornerRadius" Value="8" />
   </Style>
   <Style Selector="Window.fx Border.card">
     <Setter Property="BoxShadow" Value="0 12 36 0 #90000000" />
@@ -779,7 +850,7 @@
     <Setter Property="Padding" Value="18,0" />
     <Setter Property="Height" Value="50" />
     <Setter Property="MinHeight" Value="50" />
-    <Setter Property="FontSize" Value="14.5" />
+    <Setter Property="FontSize" Value="16" />
     <Setter Property="VerticalContentAlignment" Value="Center" />
     <Setter Property="CaretBrush" Value="{StaticResource Text}" />
     <Setter Property="SelectionBrush" Value="#3A3A42" />
@@ -831,6 +902,22 @@
     <Setter Property="CornerRadius" Value="2" />
   </Style>
 
+  <!-- Divisor entre o editor e o Output: linha de 1 px com 9 px de área para agarrar -->
+  <Style Selector="GridSplitter.hsplit">
+    <Setter Property="Cursor" Value="SizeNorthSouth" />
+    <Setter Property="Background" Value="{StaticResource Line}" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Panel Background="Transparent">
+          <Rectangle Height="1" Fill="{TemplateBinding Background}" VerticalAlignment="Center" />
+        </Panel>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="GridSplitter.hsplit:pointerover">
+    <Setter Property="Background" Value="{StaticResource Accent}" />
+  </Style>
+
   <!-- Scrollbars finas -->
   <Style Selector="ScrollBar">
     <Setter Property="Background" Value="{StaticResource Clear}" />
@@ -839,7 +926,7 @@
     <Setter Property="Background" Value="{StaticResource LineStrong}" />
     <Setter Property="Template">
       <ControlTemplate>
-        <Border Background="{TemplateBinding Background}" CornerRadius="3" />
+        <Border Background="{TemplateBinding Background}" CornerRadius="4" />
       </ControlTemplate>
     </Setter>
   </Style>

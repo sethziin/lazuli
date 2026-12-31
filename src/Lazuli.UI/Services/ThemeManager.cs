@@ -11,7 +11,8 @@ public sealed record ThemePreset(string Name, string Background, string Accent);
 /// Temas do app (valem nos dois layouts). Os pincéis do Theme.axaml são instâncias únicas compartilhadas por todo o app,
 /// então trocar a cor deles muda a interface inteira na hora, sem reiniciar.
 /// Legibilidade: o fundo é sempre mantido escuro (cor muito clara é escurecida), o destaque ganha contraste mínimo com o
-/// fundo, e com imagem de fundo as superfícies ficam entre 70% e 97% opacas por cima dela.
+/// fundo. As superfícies são sempre sólidas: a imagem de fundo só aparece na Home e, mais discreta, atrás do código
+/// (veja MainWindow.UpdateBackground).
 /// </summary>
 public static class ThemeManager
 {
@@ -19,8 +20,8 @@ public static class ThemeManager
     public static bool ExperimentalTransparentPreview { get; set; }
     public static readonly IReadOnlyList<ThemePreset> Presets =
     [
+        new("Lazuli", "#121518", "#3A76BD"),
         new("Graphite", "#131315", "#E4E4E7"),
-        new("Lazuli", "#0F1424", "#6C8CFF"),
         new("Ocean", "#0B171B", "#4FD1C5"),
         new("Forest", "#0E1710", "#6FCF97"),
         new("Plum", "#17101D", "#C792EA"),
@@ -39,12 +40,6 @@ public static class ThemeManager
     });
     public static bool IsBuiltin(string? name) => name == BuiltinBackground;
 
-    /// <summary>A imagem existe? (embutida sempre; arquivo, se ainda está na pasta de dados)</summary>
-    private static bool ImageExists(string name)
-    {
-        if (IsBuiltin(name)) return true;
-        try { return File.Exists(ImagePath(name)); } catch { return false; }
-    }
     public const double MinDim = 0.70, MaxDim = 0.97;
 
     /// <summary>Imagem de fundo carregada (reduzida), ou null.</summary>
@@ -75,6 +70,9 @@ public static class ThemeManager
         _settings = settings;
         _imageDirectory = imageDirectory;
         settings.PropertyChanged += OnSettingsChanged;
+        // controles sem tema próprio (ex.: Slider) usam o azul fixo do SimpleTheme: aponta para o destaque do app
+        if (Application.Current is { } app && app.TryGetResource("Accent", app.ActualThemeVariant, out var accentBrush))
+            app.Resources["ThemeAccentBrush"] = accentBrush;
         Apply(settings);
         if (_monthTimer is null)
         {
@@ -143,34 +141,30 @@ public static class ThemeManager
         if (Application.Current is null) return;
         var (bg, accent) = Resolve(s);
         var white = Colors.White;
-        // só trata como "com imagem" se o arquivo existe e não falhou ao abrir (senão as superfícies ficariam translúcidas sobre nada)
-        var useImage = s.HasBackgroundImage && s.BackgroundImage != _failedImage && ImageExists(s.BackgroundImage!);
-        var dim = double.IsFinite(s.ImageDim) ? Math.Clamp(s.ImageDim, MinDim, MaxDim) : 0.85;
-        byte A(double v) => (byte)Math.Round(255 * v);
 
-        var chrome = Mix(bg, white, 0.0);
-        var editor = Mix(bg, Colors.Black, 0.26);
-        var hover = Mix(bg, white, 0.04);
-
-        Set("Chrome", Mix(bg, white, 0, useImage ? A(dim) : (byte)255));
-        Set("Panel", Mix(bg, white, 0, useImage ? A(dim) : (byte)255));
-        Set("Editor", Mix(editor, editor, 0, useImage ? A(Math.Min(1, dim + 0.04)) : (byte)255));
-        Set("ChromeSolid", chrome);
-        Set("Lift", useImage ? Color.FromArgb(10, 255, 255, 255) : bg);
+        // três tons sólidos: moldura (Chrome), painéis (Panel) e área de trabalho (Editor); Lift = cartões por cima deles
+        var editor = Mix(bg, Colors.Black, 0.30);
+        var hover = Mix(bg, white, 0.075);
+        Set("Chrome", bg);
+        Set("ChromeSolid", Mix(bg, white, 0.035));
+        Set("Panel", Mix(bg, white, 0.02));
+        Set("Lift", Mix(bg, white, 0.035));
+        Set("Editor", editor);
         Set("EditorSolid", editor);
         Set("Hover", hover);
         Set("Clear", Mix(hover, hover, 0, 0)); // transparente, mas com o RGB do Hover: sem "flash" cinza nas transições
-        Set("Active", Mix(bg, white, 0.08));
-        Set("Line", Mix(bg, white, 0.068));
-        Set("LineStrong", Mix(bg, white, 0.123));
-        Set("Text", Mix(bg, white, 0.89));
-        Set("Muted", Mix(bg, white, 0.55));
-        Set("Faint", Mix(bg, white, 0.34));
+        Set("Active", Mix(bg, white, 0.12));
+        Set("Line", Mix(bg, white, 0.085));
+        Set("LineStrong", Mix(bg, white, 0.17));
+        Set("Text", Mix(bg, white, 0.90));
+        Set("Muted", Mix(bg, white, 0.64));
+        Set("Faint", Mix(bg, white, 0.50)); // mínimo para 4,5:1 em texto pequeno sobre Lift
+        Set("LineNumber", Mix(bg, white, 0.34));
         Set("Accent", accent);
-        Set("AccentHover", Mix(accent, white, 0.5));
+        Set("AccentHover", Mix(accent, white, 0.25));
         Set("AccentPress", Mix(accent, Colors.Black, 0.12));
-        Set("AccentLine", Mix(bg, accent, 0.4));
-        Set("OnAccent", Lum(accent) > 0.35 ? Color.FromRgb(0x0E, 0x0E, 0x10) : Color.FromRgb(0xF5, 0xF5, 0xF7));
+        Set("AccentLine", Mix(bg, accent, 0.5));
+        Set("OnAccent", Lum(accent) > 0.18 ? Color.FromRgb(0x0E, 0x0E, 0x10) : Color.FromRgb(0xF5, 0xF5, 0xF7)); // o que contrasta mais
 
         if (ExperimentalTransparentPreview)
         {
@@ -241,7 +235,7 @@ public static class ThemeManager
                     {
                         gif = new GifBackground(path);
                         using var frame = gif.ReadNextFrame(ct) ?? throw new InvalidDataException("Empty GIF.");
-                        return new LoadedBackground(ToBitmap(frame), gif, frame.DurationMs);
+                        return new LoadedBackground(CopyTo(frame, null), gif, frame.DurationMs);
                     }
                     catch (OperationCanceledException) { gif?.Dispose(); return null; }
                     catch { gif?.Dispose(); /* Use a static frame if animation is unsupported. */ }
@@ -269,9 +263,22 @@ public static class ThemeManager
         });
     }
 
-    private static Bitmap ToBitmap(GifFrame frame) => new(Avalonia.Platform.PixelFormat.Bgra8888,
-        Avalonia.Platform.AlphaFormat.Premul, frame.Pixels.GetPixels(),
-        new PixelSize(frame.Pixels.Width, frame.Pixels.Height), new Vector(96, 96), frame.Pixels.RowBytes);
+    // O GIF alterna entre duas imagens reaproveitadas. Criar uma por quadro acumulava centenas de MB:
+    // a memória é nativa, o coletor não a enxerga e demora para liberar o que a tela ainda referencia.
+    private static WriteableBitmap? _gifSpare;
+
+    private static WriteableBitmap CopyTo(GifFrame frame, WriteableBitmap? target)
+    {
+        var pixels = frame.Pixels;
+        target ??= new WriteableBitmap(new PixelSize(pixels.Width, pixels.Height), new Vector(96, 96),
+            Avalonia.Platform.PixelFormat.Bgra8888, Avalonia.Platform.AlphaFormat.Premul);
+        using var buffer = target.Lock();
+        var source = pixels.GetPixelSpan();
+        var row = pixels.Width * 4;
+        for (var y = 0; y < pixels.Height; y++)
+            System.Runtime.InteropServices.Marshal.Copy(source.Slice(y * pixels.RowBytes, row).ToArray(), 0, buffer.Address + y * buffer.RowBytes, row);
+        return target;
+    }
 
     private static Avalonia.Threading.DispatcherTimer CreateGifTimer()
     {
@@ -282,14 +289,24 @@ public static class ThemeManager
             _gifBusy = true;
             try
             {
+                var spare = _gifSpare;
+                _gifSpare = null; // enquanto o quadro é escrito, ninguém mais usa nem descarta esta imagem
                 var loaded = await Task.Run(() =>
                 {
-                    using var frame = gif.ReadNextFrame();
-                    return frame is null ? null : new LoadedBackground(ToBitmap(frame), DelayMs: frame.DurationMs);
+                    try
+                    {
+                        using var frame = gif.ReadNextFrame();
+                        if (frame is null) { spare?.Dispose(); return null; }
+                        return new LoadedBackground(CopyTo(frame, spare), DelayMs: frame.DurationMs);
+                    }
+                    catch { spare?.Dispose(); throw; }
                 });
                 if (!ReferenceEquals(gif, _gif)) { loaded?.Dispose(); return; }
                 if (loaded is null) { StopGif(); return; }
-                ReplaceBackground(loaded.Image);
+                var shown = Background as WriteableBitmap;
+                Background = loaded.Image;
+                BackgroundChanged?.Invoke();
+                _gifSpare = shown;
                 timer.Interval = TimeSpan.FromMilliseconds(loaded.DelayMs);
             }
             catch { if (ReferenceEquals(gif, _gif)) StopGif(); }
@@ -326,6 +343,8 @@ public static class ThemeManager
         _gifTimer?.Stop();
         var previous = _gif;
         _gif = null;
+        _gifSpare?.Dispose();
+        _gifSpare = null;
         if (previous is not null) _ = Task.Run(previous.Dispose);
     }
 

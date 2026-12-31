@@ -58,6 +58,7 @@ public partial class SettingsView : UserControl
         CheckNowBtn.Click += async (_, _) =>
         {
             CheckNowBtn.IsEnabled = false;
+            CheckNowText.IsVisible = true;
             CheckNowText.Text = "Checking…";
             CheckNowText.Text = await App.CheckNowAsync();
             CheckNowBtn.IsEnabled = true;
@@ -81,10 +82,7 @@ public partial class SettingsView : UserControl
         Classes.Set("simple", simple);
         // Deixa a imagem/papel de parede da janela continuar visível sob as configurações.
         Background = Brushes.Transparent;
-        ThemeLabel.Text = simple ? "Theme" : "Choose a color theme";
-        ThemeDescription.IsVisible = !simple;
-        SimpleThemeChoices.IsVisible = simple;
-        ThemeSwatches.IsVisible = !simple;
+        ThemeLabel.IsVisible = simple; // no detalhado o título do grupo já diz "Theme"
         _refreshAppearance?.Invoke();
         SidePanel.IsVisible = !simple;
         SettingsGrid.ColumnDefinitions[0].Width = simple ? new GridLength(0) : new GridLength(208);
@@ -164,9 +162,7 @@ public partial class SettingsView : UserControl
     // ---------- Appearance ----------
 
     private bool _appearanceWired;
-    private sealed record ThemeTile(string Name, Border Card, Border Preview,
-        TextBlock Label, Border Check, Border NavSurface, Border TopSurface, Border SampleLine, Border AccentSample,
-        RadioButton Option, Border Swatch, string? Background, string? Accent);
+    private sealed record ThemeTile(string Name, RadioButton Option, Border Swatch, string? Accent);
 
     private readonly List<ThemeTile> _tiles = new();
     private bool _syncingColors;
@@ -178,34 +174,22 @@ public partial class SettingsView : UserControl
         _appearanceWired = true;
         var st = vm.Settings;
 
-        foreach (var p in ThemeManager.Presets) AddSwatch(vm, p.Name, p.Background, p.Accent);
-        AddSwatch(vm, ThemeManager.Custom, null, null);
+        foreach (var p in ThemeManager.Presets) AddSwatch(vm, p.Name, p.Accent);
+        AddSwatch(vm, ThemeManager.Custom, null);
 
         void Refresh()
         {
-            var accent = (IBrush)this.FindResource("Accent")!;
-            var line = (IBrush)this.FindResource("LineStrong")!;
             foreach (var tile in _tiles)
             {
-                var selected = tile.Name == st.ThemeName;
-                tile.Option.IsChecked = selected;
-                tile.Card.BorderBrush = selected ? accent : line;
-                tile.Card.BorderThickness = new Avalonia.Thickness(selected ? 2 : 1);
-                tile.Label.Foreground = selected ? accent : (IBrush)this.FindResource("Muted")!;
-                tile.Check.IsVisible = selected;
-                var previewBg = tile.Name == ThemeManager.Custom
-                    ? ThemeManager.TryParse(st.CustomBackground) ?? Color.Parse("#131315")
-                    : ThemeManager.TryParse(tile.Background) ?? Color.Parse("#131315");
-                var previewAccent = tile.Name == ThemeManager.Custom
-                    ? ThemeManager.TryParse(st.CustomAccent) ?? Color.Parse("#6C8CFF")
-                    : ThemeManager.TryParse(tile.Accent) ?? Color.Parse("#6C8CFF");
-                ApplyPreviewColors(tile, previewBg, previewAccent);
+                tile.Option.IsChecked = tile.Name == st.ThemeName;
+                var hex = tile.Name == ThemeManager.Custom ? st.CustomAccent : tile.Accent;
+                tile.Swatch.Background = new SolidColorBrush(ThemeManager.TryParse(hex) ?? Color.Parse("#3A76BD"));
             }
             CustomPanel.IsVisible = st.ThemeName == ThemeManager.Custom;
             CustomDivider.IsVisible = !IsSimple && st.ThemeName == ThemeManager.Custom;
             ImageNote.Text = ThemeManager.IsBuiltin(st.BackgroundImage)
-                ? "Using the monthly default. Adjust readability and blur below."
-                : st.HasBackgroundImage ? "Adjust readability and blur below." : "PNG, JPG, BMP, WebP or GIF, up to 25 MB. GIFs stay static on modest PCs.";
+                ? "Using the photo of the month."
+                : st.HasBackgroundImage ? "Using your image." : "PNG, JPG, BMP, WebP or GIF, up to 25 MB.";
         }
         _refreshAppearance = Refresh;
 
@@ -330,77 +314,17 @@ public partial class SettingsView : UserControl
         box.Foreground = c is null ? new SolidColorBrush(Color.Parse("#E8837B")) : (IBrush)this.FindResource("Text")!;
     }
 
-    private void AddSwatch(ViewModels.MainViewModel vm, string name, string? bg, string? accent)
+    private void AddSwatch(ViewModels.MainViewModel vm, string name, string? accent)
     {
-        var previewBg = ThemeManager.TryParse(bg) ?? Color.Parse("#131315");
-        var previewAccent = ThemeManager.TryParse(accent) ?? Color.Parse("#6C8CFF");
-        var nav = new Border { Background = new SolidColorBrush(Blend(previewBg, Colors.White, 0.075)), CornerRadius = new Avalonia.CornerRadius(6, 0, 0, 6) };
-        var top = new Border { Background = new SolidColorBrush(Blend(previewBg, Colors.White, 0.055)), CornerRadius = new Avalonia.CornerRadius(0, 6, 0, 0) };
-        var sampleLine = new Border { Height = 4, Width = 34, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left,
-            CornerRadius = new Avalonia.CornerRadius(2), Background = new SolidColorBrush(Blend(previewBg, Colors.White, 0.42)) };
-        var accentSample = new Border { Height = 8, Width = 24, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left,
-            CornerRadius = new Avalonia.CornerRadius(3), Background = new SolidColorBrush(previewAccent) };
-        var mini = new Grid
-        {
-            ColumnDefinitions = new ColumnDefinitions { new(new GridLength(22, GridUnitType.Pixel)), new(new GridLength(1, GridUnitType.Star)) },
-            RowDefinitions = new RowDefinitions { new(new GridLength(14, GridUnitType.Pixel)), new(new GridLength(1, GridUnitType.Star)) },
-        };
-        Grid.SetRowSpan(nav, 2);
-        mini.Children.Add(nav);
-        Grid.SetColumn(top, 1);
-        mini.Children.Add(top);
-        var sample = new StackPanel { Spacing = 5, Margin = new Avalonia.Thickness(7, 5, 6, 4), VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
-        sample.Children.Add(sampleLine);
-        sample.Children.Add(new Border { Height = 3, Width = 54, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left,
-            CornerRadius = new Avalonia.CornerRadius(2), Background = new SolidColorBrush(Blend(previewBg, Colors.White, 0.22)) });
-        sample.Children.Add(accentSample);
-        Grid.SetColumn(sample, 1);
-        Grid.SetRow(sample, 1);
-        mini.Children.Add(sample);
-        var check = new Border
-        {
-            Width = 18, Height = 18, CornerRadius = new Avalonia.CornerRadius(9), Background = new SolidColorBrush(previewAccent),
-            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Top,
-            Margin = new Avalonia.Thickness(4), IsVisible = false,
-            Child = new TextBlock { Text = "✓", FontSize = 11, FontWeight = Avalonia.Media.FontWeight.Bold,
-                Foreground = new SolidColorBrush(ContrastColor(previewAccent)), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center,
-                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center, TextAlignment = Avalonia.Media.TextAlignment.Center },
-        };
-        var preview = new Border
-        {
-            Width = 148, Height = 62, CornerRadius = new Avalonia.CornerRadius(7), BorderThickness = new Avalonia.Thickness(1),
-            BorderBrush = new SolidColorBrush(Blend(previewBg, Colors.White, 0.13)), Background = new SolidColorBrush(previewBg),
-            Child = new Grid { Children = { mini, check } },
-        };
-        var label = new TextBlock
-        {
-            Text = name, FontSize = 12, FontWeight = Avalonia.Media.FontWeight.SemiBold, Classes = { "muted" }, Margin = new Avalonia.Thickness(1, 7, 0, 0),
-            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center,
-        };
-        var card = new Border
-        {
-            Width = 164, Height = 116, CornerRadius = new Avalonia.CornerRadius(10), BorderThickness = new Avalonia.Thickness(1),
-            BorderBrush = new SolidColorBrush(Color.Parse("#303035")), Background = (IBrush)this.FindResource("Lift")!, Padding = new Avalonia.Thickness(7),
-            Child = new StackPanel { Spacing = 0, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center, Children = { preview, label } },
-        };
-        var btn = new Button
-        {
-            Classes = { "ghost", "theme-card" }, Width = 164, Height = 116, Padding = new Avalonia.Thickness(0), Margin = new Avalonia.Thickness(0, 0, 8, 8),
-            CornerRadius = new Avalonia.CornerRadius(10), Content = card,
-        };
-        AutomationProperties.SetName(btn, $"{name} color theme");
-        btn.Click += (_, _) => vm.Settings.ThemeName = name;
-        ThemeSwatches.Children.Add(btn);
-
         var swatch = new Border
         {
-            Width = 13, Height = 13, CornerRadius = new Avalonia.CornerRadius(3),
+            Width = 13, Height = 13, CornerRadius = new Avalonia.CornerRadius(2),
             VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center
         };
         var option = new RadioButton
         {
-            GroupName = "simpleThemes",
-            Theme = (Avalonia.Styling.ControlTheme)this.FindResource("SimpleThemeChoice")!,
+            GroupName = "themes",
+            Theme = (Avalonia.Styling.ControlTheme)this.FindResource("ThemeChoice")!,
             Content = new StackPanel
             {
                 Orientation = Avalonia.Layout.Orientation.Horizontal,
@@ -414,39 +338,8 @@ public partial class SettingsView : UserControl
         };
         AutomationProperties.SetName(option, $"{name} color theme");
         option.Click += (_, _) => vm.Settings.ThemeName = name;
-        SimpleThemeChoices.Children.Add(option);
-        _tiles.Add(new ThemeTile(name, card, preview, label, check, nav, top, sampleLine, accentSample, option, swatch, bg, accent));
-    }
-
-    private static Color Blend(Color baseColor, Color tint, double amount) => Color.FromRgb(
-        (byte)Math.Clamp(baseColor.R + (tint.R - baseColor.R) * amount, 0, 255),
-        (byte)Math.Clamp(baseColor.G + (tint.G - baseColor.G) * amount, 0, 255),
-        (byte)Math.Clamp(baseColor.B + (tint.B - baseColor.B) * amount, 0, 255));
-
-    private static void ApplyPreviewColors(ThemeTile tile, Color bg, Color accent)
-    {
-        tile.Preview.Background = new SolidColorBrush(bg);
-        tile.Preview.BorderBrush = new SolidColorBrush(Blend(bg, Colors.White, 0.13));
-        tile.NavSurface.Background = new SolidColorBrush(Blend(bg, Colors.White, 0.075));
-        tile.TopSurface.Background = new SolidColorBrush(Blend(bg, Colors.White, 0.055));
-        tile.SampleLine.Background = new SolidColorBrush(Blend(bg, Colors.White, 0.42));
-        tile.AccentSample.Background = new SolidColorBrush(accent);
-        tile.Swatch.Background = tile.AccentSample.Background;
-        if (tile.Check.Child is TextBlock checkmark)
-            checkmark.Foreground = new SolidColorBrush(ContrastColor(accent));
-        tile.Check.Background = new SolidColorBrush(accent);
-    }
-
-    private static Color ContrastColor(Color color)
-    {
-        static double Linear(byte channel)
-        {
-            var value = channel / 255d;
-            return value <= 0.04045 ? value / 12.92 : Math.Pow((value + 0.055) / 1.055, 2.4);
-        }
-
-        var luminance = 0.2126 * Linear(color.R) + 0.7152 * Linear(color.G) + 0.0722 * Linear(color.B);
-        return luminance > 0.42 ? Color.Parse("#0E0E10") : Color.Parse("#F5F5F7");
+        ThemeChoices.Children.Add(option);
+        _tiles.Add(new ThemeTile(name, option, swatch, accent));
     }
 
     private bool _layoutWired;
@@ -508,7 +401,7 @@ public partial class SettingsView : UserControl
             Margin = new Avalonia.Thickness(22), Spacing = 6,
             Children =
             {
-                new TextBlock { Text = title, FontSize = 15, FontWeight = Avalonia.Media.FontWeight.SemiBold, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
+                new TextBlock { Text = title, FontSize = 16, FontWeight = Avalonia.Media.FontWeight.SemiBold, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
                 new TextBlock { Text = message, TextWrapping = Avalonia.Media.TextWrapping.Wrap, Classes = { "muted" } },
                 new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right, Spacing = 8, Margin = new Avalonia.Thickness(0, 18, 0, 0), Children = { cancel, restart } },
             },

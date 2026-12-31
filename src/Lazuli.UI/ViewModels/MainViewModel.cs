@@ -80,7 +80,7 @@ public partial class MainViewModel : ObservableObject
 
     // Estado puramente visual do botão Attach (sem backend).
     [ObservableProperty, NotifyPropertyChangedFor(nameof(AttachLabel), nameof(StatusDot), nameof(CanRun), nameof(CanAttach), nameof(ConnectionText), nameof(ConnectionBrush))] private bool _isAttached;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(AttachLabel), nameof(StatusDot), nameof(CanAttach), nameof(ConnectionText), nameof(ConnectionBrush))] private bool _isAttaching;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(AttachLabel), nameof(StatusDot), nameof(CanAttach), nameof(CanCancelAttach), nameof(ConnectionText), nameof(ConnectionBrush))] private bool _isAttaching;
     /// <summary>O último Attach falhou (ou a conexão caiu com o Roblox aberto): mostra o status em vermelho até a próxima tentativa.</summary>
     [ObservableProperty, NotifyPropertyChangedFor(nameof(AttachLabel), nameof(StatusDot), nameof(CanAttach), nameof(ConnectionText), nameof(ConnectionBrush))] private bool _hasError;
 
@@ -96,6 +96,10 @@ public partial class MainViewModel : ObservableObject
     public bool CanRun => IsAttached && !IsRunning;
 
     /// <summary>Attach só habilita com o Roblox aberto (ou para soltar um Attach já feito).</summary>
+    /// <summary>Cancelar foi pedido e o backend ainda está parando.</summary>
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanCancelAttach), nameof(CancelAttachLabel))] private bool _attachCancelling;
+    public bool CanCancelAttach => IsAttaching && !AttachCancelling;
+    public string CancelAttachLabel => AttachCancelling ? "Cancelling…" : "Cancel";
     public bool CanAttach => !IsAttaching && (IsAttached || IsTargetRunning);
 
     public string AttachLabel => IsAttaching ? "Attaching…" : IsAttached ? "Attached" : !IsTargetRunning ? "Roblox closed" : "Attach";
@@ -122,6 +126,7 @@ public partial class MainViewModel : ObservableObject
         if (System.Threading.Interlocked.Exchange(ref _watching, 1) == 1) return;
         try
         {
+            if (IsAttaching) OnPropertyChanged(nameof(Status)); // o backend descreve a etapa enquanto anexa
             if (IsAttaching || IsRunning || IsKilling) return;
             if (_pendingStateRead is null || _pendingStateRead.IsCompleted)
                 _pendingStateRead = Task.Run(() =>
@@ -192,11 +197,15 @@ public partial class MainViewModel : ObservableObject
         if (!IsAttached) { await AttachCommand.ExecuteAsync(null); }
         else
         {
-            IsAttaching = true;
-            try { foreach (var l in await Task.Run(() => _session.AttachAsync())) Log(l.Level, l.Text, l.Time); }
+            var ct = BeginAttach();
+            try { foreach (var l in await Task.Run(() => _session.AttachAsync(ct))) Log(l.Level, l.Text, l.Time); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { OnAttachCancelled(); }
             catch (Exception ex) { Log(LogLevel.Error, ex.Message); }
-            finally { IsAttaching = false; OnPropertyChanged(nameof(Status)); }
+            finally { EndAttach(); OnPropertyChanged(nameof(Status)); }
             await RefreshClients();
+            // só nas janelas novas: nas que já estavam anexadas os scripts já rodaram
+            var added = Clients.Where(c => c.IsAttached && fresh.Contains(c.Pid)).Select(c => c.Pid).ToArray();
+            if (added.Length > 0 && Backend.Has(BackendCapabilities.PerClientRun)) await RunAutoExecAsync(added);
         }
         foreach (var c in Clients.Where(c => c.IsAttached)) _autoAttachDone.Add(c.Pid);
     }
@@ -310,6 +319,7 @@ public partial class MainViewModel : ObservableObject
         StopMcpDiagnostics();
         _targetTimer?.Stop(); _autosave?.Stop(); _homeTimer?.Stop();
         _saveCts?.Cancel(); _hubCts?.Cancel(); _hubDebounce?.Cancel(); _versionCts?.Cancel();
+        _attachCts?.Cancel();
         _killCts?.Cancel(); _killCts?.Dispose(); _killCts = null;
         _session.LogReceived -= OnSessionLog;
     }
@@ -372,6 +382,7 @@ public partial class MainViewModel : ObservableObject
     // ---------- Navegação ----------
 
     [RelayCommand] private void ToggleLibrary() => LibraryOpen = !LibraryOpen;
+    [RelayCommand] private void ToggleSidebar() => Settings.SidebarCollapsed = !Settings.SidebarCollapsed;
     [RelayCommand] private void ToggleConsole() => ConsoleOpen = !ConsoleOpen;
     [RelayCommand] private void OpenSettings() => SettingsOpen = !SettingsOpen;
 
@@ -459,7 +470,7 @@ public partial class MainViewModel : ObservableObject
             Directory.CreateDirectory(dir);
             Process.Start(new ProcessStartInfo("explorer.exe", $"\"{dir}\"") { UseShellExecute = true });
         }
-        catch (Exception ex) { Log(LogLevel.Error, $"Couldn't open the folder:{ex.Message}"); }
+        catch (Exception ex) { Log(LogLevel.Error, $"Couldn't open the folder: {ex.Message}"); }
     }
 
     private bool IsInLibrary(string path) =>
@@ -499,19 +510,56 @@ public partial class MainViewModel : ObservableObject
         {
             var full = Path.GetFullPath(path);
             var existing = Tabs.FirstOrDefault(t => t.FilePath is { } p && string.Equals(Path.GetFullPath(p), full, StringComparison.OrdinalIgnoreCase));
-            if (existing is not null) { SelectedTab = existing; ShowToast($"Already open ·{existing.Title}"); return; }
+            if (existing is not null) { SelectedTab = existing; ShowToast($"Already open · {existing.Title}"); return; }
             if (new FileInfo(full).Length > 5 * 1024 * 1024) { ShowToast("File too large (max 5 MB)"); return; }
-            var tab = new ScriptTab(Path.GetFileName(full), File.ReadAllText(full), false, full);
+            var tab = new ScriptTab(Path.GetFileName(full), AtomicFile.ReadScript(full), false, full);
             Tabs.Add(tab);
             SelectedTab = tab;
-            ShowToast($"Opened ·{tab.Title}");
+            ShowToast($"Opened · {tab.Title}");
         }
         catch (Exception ex)
         {
-            Log(LogLevel.Error, $"Failed to open:{ex.Message}");
+            Log(LogLevel.Error, $"Failed to open: {ex.Message}");
             ShowToast("Couldn't open the file");
         }
     }
+
+    // ---------- Arquivo alterado por outro programa ----------
+
+    private enum DiskChoice { Cancel, Reload, Overwrite }
+    private TaskCompletionSource<DiskChoice>? _diskDecision;
+    [ObservableProperty] private bool _diskConflictOpen;
+    [ObservableProperty] private string _diskConflictText = "";
+
+    /// <summary>Salva no próprio arquivo da aba; se outro programa o mudou desde a última leitura ou gravação, pergunta antes de passar por cima.</summary>
+    /// <returns>true só se o conteúdo da aba foi gravado.</returns>
+    public async Task<bool> SaveExistingAsync(ScriptTab tab)
+    {
+        if (tab.FilePath is not { } path || _diskDecision is not null) return false;
+        string? disk = null;
+        try { if (File.Exists(path)) disk = AtomicFile.ReadScript(path); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* a gravação abaixo mostra o erro */ }
+        if (disk is null || disk == tab.SavedContent || disk == tab.Content) return WriteTab(tab, path);
+
+        _diskDecision = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        DiskConflictText = $"“{Path.GetFileName(path)}” was changed by another program. Overwrite it with this tab, or reload it and lose the changes made here?";
+        DiskConflictOpen = true;
+        var choice = await _diskDecision.Task;
+        _diskDecision = null;
+        DiskConflictOpen = false;
+        if (choice == DiskChoice.Overwrite) return WriteTab(tab, path);
+        if (choice == DiskChoice.Reload)
+        {
+            tab.Content = tab.SavedContent = disk;
+            if (tab == SelectedTab) EditorReloadRequested?.Invoke();
+            ShowToast($"Reloaded · {tab.Title}");
+        }
+        return false;
+    }
+
+    [RelayCommand] private void DiskConflictCancel() => _diskDecision?.TrySetResult(DiskChoice.Cancel);
+    [RelayCommand] private void DiskConflictReload() => _diskDecision?.TrySetResult(DiskChoice.Reload);
+    [RelayCommand] private void DiskConflictOverwrite() => _diskDecision?.TrySetResult(DiskChoice.Overwrite);
 
     /// <summary>Grava a aba no caminho dado e a marca como salva.</summary>
     public bool WriteTab(ScriptTab tab, string path)
@@ -523,13 +571,13 @@ public partial class MainViewModel : ObservableObject
             tab.FilePath = path;
             if (!tab.IsMain) tab.Title = Path.GetFileName(path);
             tab.SavedContent = tab.Content;
-            ShowToast($"Saved ·{Path.GetFileName(path)}");
+            ShowToast($"Saved · {Path.GetFileName(path)}");
             if (IsInLibrary(path)) ReloadLibraryCore(announce: false);
             return true;
         }
         catch (Exception ex)
         {
-            Log(LogLevel.Error, $"Couldn't save:{ex.Message}");
+            Log(LogLevel.Error, $"Couldn't save: {ex.Message}");
             ConsoleOpen = true;
             ShowToast("Couldn't save");
             return false;
@@ -748,6 +796,8 @@ public partial class MainViewModel : ObservableObject
             new("Clear editor", "", () => ClearEditor()),
             new("Clear output", "", () => ClearConsole()),
             new("Copy output", "", () => CopyConsoleRequested?.Invoke()),
+            new("Copy attach report", "", () => CopyAttachReport()),
+            new("Editor diagnostics", "", () => EditorIssuesOpen = true),
             new("Increase font", "Ctrl +", () => Zoom(+1)),
             new("Decrease font", "Ctrl -", () => Zoom(-1)),
             new("Reset font", "Ctrl 0", () => ZoomReset()),
@@ -801,13 +851,13 @@ public partial class MainViewModel : ObservableObject
             : FontSizes.Where(s => s < cur).DefaultIfEmpty(cur).Max();
         if (next == cur) return;
         Settings.EditorFontSize = next;
-        ShowToast($"Fonte {next:0}");
+        ShowToast($"Font {next:0}");
     }
 
     public void ZoomReset()
     {
         Settings.EditorFontSize = new AppSettings().EditorFontSize;
-        ShowToast($"Fonte {Settings.EditorFontSize:0}");
+        ShowToast($"Font {Settings.EditorFontSize:0}");
     }
 
     // ---------- Toast ----------
@@ -849,8 +899,15 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private bool _showWarn = true;
     [ObservableProperty] private bool _showError = true;
 
-    public int WarnCount => _allLog.Count(l => l.Level == nameof(LogLevel.Warning));
-    public int ErrorCount => _allLog.Count(l => l.Level == nameof(LogLevel.Error));
+    public int WarnCount { get; private set; }
+    public int ErrorCount { get; private set; }
+
+    /// <summary>Contadores mantidos a cada linha que entra ou sai (recontar tudo a cada mensagem pesava com o Output cheio).</summary>
+    private void CountLog(ConsoleItem item, int delta)
+    {
+        if (item.Level == nameof(LogLevel.Warning)) WarnCount += delta;
+        else if (item.Level == nameof(LogLevel.Error)) ErrorCount += delta;
+    }
 
     partial void OnShowInfoChanged(bool value) => RebuildConsole();
     partial void OnShowWarnChanged(bool value) => RebuildConsole();
@@ -879,6 +936,7 @@ public partial class MainViewModel : ObservableObject
         _diagnosticStore?.ClearOutput();
         _allLog.Clear();
         _logTextLength = 0;
+        WarnCount = ErrorCount = 0;
         Console.Clear();
         OnPropertyChanged(nameof(WarnCount));
         OnPropertyChanged(nameof(ErrorCount));
@@ -891,6 +949,39 @@ public partial class MainViewModel : ObservableObject
 
     // ---------- Attach / Executar ----------
 
+    private CancellationTokenSource? _attachCts;
+    private readonly Stopwatch _attachClock = new();
+
+    private CancellationToken BeginAttach()
+    {
+        _attachCts?.Dispose();
+        _attachCts = new CancellationTokenSource();
+        _attachClock.Restart();
+        IsAttaching = true;
+        return _attachCts.Token;
+    }
+
+    private void EndAttach()
+    {
+        IsAttaching = false;
+        AttachCancelling = false;
+    }
+
+    private void OnAttachCancelled()
+    {
+        foreach (var c in Clients) _autoAttachDone.Add(c.Pid); // o Auto attach não recomeça o que o usuário cancelou
+        Log(LogLevel.Info, "Attach cancelled.");
+    }
+
+    [RelayCommand]
+    private void CancelAttach()
+    {
+        // o botão aparece no lugar do Attach: o segundo clique de um clique duplo não cancela
+        if (!CanCancelAttach || _attachClock.ElapsedMilliseconds < 600) return;
+        AttachCancelling = true;
+        _attachCts?.Cancel();
+    }
+
     [RelayCommand]
     private async Task Attach()
     {
@@ -899,7 +990,8 @@ public partial class MainViewModel : ObservableObject
         {
             await Task.Run(() => _session.Detach());
             IsAttached = false;
-            Log(LogLevel.Info, "Detached.");
+            foreach (var c in Clients) _autoAttachDone.Add(c.Pid); // o Auto attach não desfaz um Detach do usuário
+            Log(LogLevel.Info, UsesRobloxProcessControl ? $"Detached. {Backend.DisplayName} may stay loaded in Roblox until it closes." : "Detached.");
             OnPropertyChanged(nameof(Status));
             return;
         }
@@ -911,7 +1003,8 @@ public partial class MainViewModel : ObservableObject
             ShowToast("Open Roblox first");
             return;
         }
-        IsAttaching = true;
+        var ct = BeginAttach();
+        var cancelled = false;
         HasError = false;
         var timer = Stopwatch.StartNew();
         var stage = "Checking target";
@@ -920,16 +1013,22 @@ public partial class MainViewModel : ObservableObject
         {
             stage = "Calling backend";
             SetAttachStage(stage, $"backend={Backend.Id}; status={_session.StatusText}");
-            foreach (var l in await Task.Run(() => _session.AttachAsync()))
+            foreach (var l in await Task.Run(() => _session.AttachAsync(ct)))
                 Log(l.Level, l.Text, l.Time);
             stage = "Reading connection state";
             var attached = await Task.Run(() => _session.IsAttached);
+            if (!attached) ct.ThrowIfCancellationRequested(); // backend que só devolve o que tem ao ser cancelado
             SetAttachStage(stage, $"backend={Backend.Id}; backendAttached={attached}");
             IsAttached = attached;
             HasError = !IsAttached; // não anexou: vermelho até a próxima tentativa
             stage = IsAttached ? "Attach succeeded" : "Backend returned without attaching";
             SetAttachStage(stage, $"backend={Backend.Id}; elapsedMs={timer.ElapsedMilliseconds}");
             if (IsAttached) _ = RunAutoExecAsync(); // scripts da pasta Autoexec
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            cancelled = true;
+            OnAttachCancelled();
         }
         catch (Exception ex)
         {
@@ -939,12 +1038,12 @@ public partial class MainViewModel : ObservableObject
         }
         finally
         {
-            IsAttaching = false;
+            EndAttach();
             OnPropertyChanged(nameof(Status));
-            SetAttachStage(IsAttached ? "Ready — attached" : HasError ? "Attach failed — copy report for details" : "Ready",
+            SetAttachStage(IsAttached ? "Ready — attached" : cancelled ? "Attach cancelled" : HasError ? "Attach failed — copy report for details" : "Ready",
                 $"backend={Backend.Id}; elapsedMs={timer.ElapsedMilliseconds}");
             _ = RefreshClients();
-            if (!IsAttached) _ = CheckVersionAfterAttach();
+            if (!IsAttached && !cancelled) _ = CheckVersionAfterAttach();
         }
     }
 
@@ -978,7 +1077,19 @@ public partial class MainViewModel : ObservableObject
     }
 
     // ---------- Configurações ----------
-    [RelayCommand] private void ResetSettings() { Settings.CopyFrom(new AppSettings()); Services.ThemeManager.CleanOldImages(null); }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ResetLabel))] private bool _resetArmed;
+    public string ResetLabel => ResetArmed ? "Confirm restore?" : "Restore defaults";
+
+    /// <summary>O primeiro clique pede confirmação por 3 s. A imagem de fundo do usuário fica no disco; só outra imagem escolhida a substitui.</summary>
+    [RelayCommand]
+    private void ResetSettings()
+    {
+        if (!ResetArmed) { ResetArmed = true; _ = DisarmResetLater(); return; }
+        ResetArmed = false;
+        Settings.CopyFrom(new AppSettings());
+    }
+
+    private async Task DisarmResetLater() { await Task.Delay(3000); ResetArmed = false; }
 
     [RelayCommand]
     private void ClearSavedSession()
@@ -1007,13 +1118,18 @@ public partial class MainViewModel : ObservableObject
         text = LimitLogText(text);
         var item = new ConsoleItem((time ?? DateTime.Now).ToString("HH:mm:ss"), text, level.ToString());
         _allLog.Add(item);
+        CountLog(item, 1);
         _logTextLength += text.Length;
         // Poda linhas curtas em lotes; mensagens longas respeitam o orçamento a cada inclusão.
         if (_allLog.Count > MaxLogLines + 200 || _logTextLength > MaxLogCharacters)
         {
             var removed = 0;
             while (_allLog.Count - removed > MaxLogLines || _logTextLength > MaxLogCharacters)
-                _logTextLength -= _allLog[removed++].Text.Length;
+            {
+                var old = _allLog[removed++];
+                _logTextLength -= old.Text.Length;
+                CountLog(old, -1);
+            }
             _allLog.RemoveRange(0, removed);
             RebuildConsole();
         }

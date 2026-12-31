@@ -46,7 +46,7 @@ Does what the official Solara launcher does with `SolaraV3.dll`: `SetEventSink`,
   (`https://getsolara.dev/download/v3/manifest.json`, with the `.gg` mirrors), checks size and SHA-256 against that manifest and
   keeps it in `%LOCALAPPDATA%\Lazuli\backends\solara\dll\`. It is downloaded in the background right after startup and re-checked on every start.
   For offline development you can bundle a local copy with `-p:SolaraDir=<folder containing SolaraV3.dll>`.
-- **CET is turned off (`CetCompat=false`) for this build only:** the DLL's protected code is incompatible with the shadow stack the
+- **CET is turned off (`CetCompat=false`) for this build and for Debug builds:** the DLL's protected code is incompatible with the shadow stack the
   .NET apphost enables by default (the process dies with `0xC0000409` right after Attach). The official launcher doesn't use CET either.
 - **Files written by the DLL:** `CHRS`, `PLTBL`, `DLCTBL_FRTS` and `DEBUG.txt` in `bin\` next to the exe, like the official launcher.
 - Debug trace: `LAZULI_SOLARA_TRACE=1` writes `bin\host-trace.txt` (bridge requests and DLL events).

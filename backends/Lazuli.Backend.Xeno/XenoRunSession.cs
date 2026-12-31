@@ -14,6 +14,7 @@ public sealed class XenoRunSession(string backendDirectory, string dataDirectory
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly object _xeno = new();
     private volatile bool _started;
+    private volatile bool _detached; // solto só no Lazuli: o Xeno continua carregado até o Roblox fechar
     private volatile string _status = "Xeno · not attached";
     private string _loadedVersion = "";
     private int _updateChecked; // 0/1: avisa de versão nova uma vez por execução
@@ -25,7 +26,7 @@ public sealed class XenoRunSession(string backendDirectory, string dataDirectory
 
     public bool IsAttached
     {
-        get { try { return _started && IsTargetRunning && AttachedClients().Count > 0; } catch { return false; } }
+        get { try { return _started && !_detached && IsTargetRunning && AttachedClients().Count > 0; } catch { return false; } }
     }
 
     /// <summary>true se existe algum RobloxPlayerBeta aberto.</summary>
@@ -83,7 +84,7 @@ public sealed class XenoRunSession(string backendDirectory, string dataDirectory
             using (p)
             {
                 var x = xc.FirstOrDefault(c => c.Id == p.Id);
-                var attached = x is not null && x.State != 0;
+                var attached = !_detached && x is not null && x.State != 0;
                 var parts = new List<string> { attached ? "Attached" : "Not attached" };
                 try { parts.Add($"{p.WorkingSet64 / 1048576} MB"); } catch { }
                 try { parts.Add(Uptime(DateTime.Now - p.StartTime)); } catch { }
@@ -105,6 +106,7 @@ public sealed class XenoRunSession(string backendDirectory, string dataDirectory
     public async Task<IReadOnlyList<LogLine>> AttachAsync(CancellationToken ct = default)
     {
         await _gate.WaitAsync(ct);
+        var hadAttached = IsAttached;
         var lines = new List<LogLine>();
         void Add(LogLevel l, string t) => lines.Add(new LogLine(DateTime.Now, l, t));
         try
@@ -139,6 +141,7 @@ public sealed class XenoRunSession(string backendDirectory, string dataDirectory
             await WarnIfRobloxUnsupportedAsync(Add, ct);
 
             _status = "Xeno · attaching…";
+            _detached = false;
             // Attach é uma chamada nativa síncrona e pode demorar. Mantê-la fora do thread da UI
             // evita que uma espera do Xeno faça o Windows declarar o Lazuli como sem resposta.
             await Task.Run(() => { lock (_xeno) Xeno.AttachAll(); }, ct);
@@ -155,7 +158,13 @@ public sealed class XenoRunSession(string backendDirectory, string dataDirectory
                 Add(LogLevel.Error, "Timed out: no Roblox attached. Open a game (and run this app as administrator).");
             }
         }
-        catch (OperationCanceledException) { _status = "Xeno · not attached"; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // o pedido já enviado pode terminar sozinho no Roblox; sem isto ele apareceria anexado depois de cancelado
+            _detached = !hadAttached;
+            _status = hadAttached ? "Xeno · attached" : "Xeno · attach cancelled";
+            throw;
+        }
         catch (Exception ex) when (ex is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException)
         {
             _status = "Xeno · couldn't load";
@@ -213,7 +222,11 @@ public sealed class XenoRunSession(string backendDirectory, string dataDirectory
         catch { /* sem rede: sem aviso */ }
     }
 
-    public void Detach() => _status = "Xeno · not attached (the injection stays until Roblox closes)";
+    public void Detach()
+    {
+        _detached = true;
+        _status = "Xeno · not attached (the injection stays until Roblox closes)";
+    }
 
     // ---------- executar ----------
 
@@ -224,7 +237,7 @@ public sealed class XenoRunSession(string backendDirectory, string dataDirectory
         await _gate.WaitAsync(ct);
         try
         {
-            var attached = AttachedClients().Select(c => c.Id).ToArray();
+            var attached = _detached ? [] : AttachedClients().Select(c => c.Id).ToArray();
             var targets = pids is null ? attached : attached.Where(pids.Contains).ToArray();
             if (targets.Length == 0)
             {

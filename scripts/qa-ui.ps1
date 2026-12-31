@@ -55,10 +55,10 @@ if ($Mode -eq 'walk') {
         [pscustomobject]@{
             Home     = [bool]($n -contains 'Open Roblox')
             Hub      = [bool]($n -contains 'Powered by ScriptBlox.com')
-            Auto     = [bool]($n -contains 'OPTIONS')
-            Settings = [bool](($n -contains 'Restore defaults') -or ($n -contains 'THEME') -or ($n -contains 'Back to editor') -or ($n -contains 'Done'))
+            Auto     = [bool]($n -contains 'Options')
+            Settings = [bool](($n -contains 'Restore defaults') -or ($n -contains 'Theme') -or ($n -contains 'Back to editor') -or ($n -contains 'Done'))
             Console  = [bool]($n | Where-Object { $_ -match '^Warnings \d+' })
-            Library  = [bool]($n -contains 'SCRIPTS')
+            Library  = [bool]($n -contains 'Reload scripts')
         }
     }
     $simple = $env:LAZULI_LAYOUT -eq 'simple'
